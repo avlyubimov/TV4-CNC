@@ -45,6 +45,8 @@ static lv_obj_t *frame_control,*coordinate_frame,*zero_targets[2],*zero_all_butt
 static bool zero_requested,zero_close;
 static event_t zero_action;
 static lv_obj_t *status, *x_value, *z_value;
+static lv_obj_t *can_badge, *controller_link;
+static bool controller_online;
 static lv_obj_t *increments[4], *rpm_value, *speed_value, *rpm_set_value, *feed_rev_value, *rpm_arc;
 LV_FONT_DECLARE(tv4_ru_14);
 LV_FONT_DECLARE(tv4_ru_12);
@@ -398,7 +400,7 @@ void dashboard_create(void) {
     lv_obj_add_flag(wifi_icon,LV_OBJ_FLAG_CLICKABLE);lv_obj_set_ext_click_area(wifi_icon,10);
     lv_obj_add_event_cb(wifi_icon,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_WIFI);
     lv_obj_t *can=panel(s,711,8,37,30,0x0b231c);
-    muted(label(can,"CAN",5,8,32));
+    can_badge=label(can,"CAN",5,8,32);muted(can_badge);
     lv_obj_t *gear=panel(s,760,7,32,32,0x23303c); icon(gear,&tv4_icon_gear,5,5,22);
     lv_obj_add_flag(gear,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(gear,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_SETTINGS);
@@ -525,7 +527,8 @@ void dashboard_create(void) {
     /* These footer readouts are explicitly sample values under SIMULATION. */
     icon(s,&tv4_icon_alert,14,429,19);
     label(s,tr(0,S_CONTROLLER),39,433,85);
-    muted(label(s,tr(0,S_OFF),126,433,72)); line(s,208,428,1,23);
+    controller_link=label(s,tr(0,S_OFF),126,433,77);muted(controller_link);
+    controller_online=false;line(s,208,428,1,23);
     icon(s,&tv4_icon_thermo,224,429,18); muted(label(s,tr(0,S_TEMPERATURE),250,433,82));
     label(s,"36 °C",340,433,52);line(s,400,427,1,23);
     icon(s,&tv4_icon_bolt,416,429,17); muted(label(s,tr(0,S_VOLTAGE),441,433,80));
@@ -546,6 +549,17 @@ void dashboard_create(void) {
     lv_display_add_event_cb(lv_display_get_default(),render_event,LV_EVENT_ALL,NULL);
     dashboard_update();
 }
+void dashboard_set_controller_link(bool online)
+{
+    if (controller_online == online)
+        return;
+    controller_online = online;
+    lv_color_t color = lv_color_hex(online ? 0x71e397 : 0x9db7ca);
+    lv_label_set_text(controller_link, tr(NULL, online ? S_LINK_UP : S_OFF));
+    lv_obj_set_style_text_color(controller_link, color, 0);
+    lv_obj_set_style_text_color(can_badge, color, 0);
+}
+
 void dashboard_update(void) {
     if(view==VIEW_FIRMWARE) {tv4_update_snapshot update;tv4_ota_service_snapshot(&update);firmware_view_ota_update(&firmware_view,&update);}
     if(resource_requested) {

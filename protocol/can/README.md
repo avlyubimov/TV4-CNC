@@ -1,5 +1,11 @@
 # CAN: стендовый heartbeat и подготовка update transport
 
+В описанном ниже историческом макете транспорт был виртуальным.
+На изолированном стенде 22 декабря два узла подтвердили физический обмен из RAM.
+Отдельный постоянный профиль переиспользует формат четырёх байт и выделяет
+ID `0x6E0` на 500 кбит/с только для диагностики этого стенда.
+[Подключение, сборка и приёмка](../../docs/CAN_HEARTBEAT_BENCH.md).
+
 PR-07u: [acknowledged RX owner](../../docs/STM32_INGRESS_OWNER.md) связывает
 actual ingress/channel RX и ждёт exact driver pause ACK + actual owned drain
 перед сменой phase. Resume сохраняет clocks/counters/IDs, выдаёт fresh epoch.

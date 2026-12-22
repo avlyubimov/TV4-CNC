@@ -6,6 +6,9 @@
 #include "export.h"
 #include "service.h"
 #include "memory_diagnostics.h"
+#if CONFIG_TV4_CAN_HEARTBEAT
+#include "can_link.h"
+#endif
 #if CONFIG_TV4_OTA_ENABLED
 #define MEMORY_PHASE(phase) ((void)tv4_ota_memory_startup(phase))
 #else
@@ -68,7 +71,11 @@ void app_main(void) {
     if(!tv4_ota_service_start())ESP_LOGE(TAG,"OTA worker unavailable");
 #endif
 #if CONFIG_TV4_BOARD_REV12
+#if CONFIG_TV4_CAN_HEARTBEAT
+    ESP_LOGW(TAG,"Rev 1.2 bench with CAN heartbeat diagnostics; motion absent");
+#else
     ESP_LOGW(TAG,"Uncommissioned Rev 1.2 display bench profile; CAN and motion absent");
+#endif
     if(board_rev12_init(&panel)!=ESP_OK) { ESP_LOGE(TAG,"Board initialization failed; backlight remains off"); return; }
 #else
     ESP_LOGW(TAG,"Headless simulation: no GPIO, display, touch or CAN initialized");
@@ -166,6 +173,9 @@ void app_main(void) {
     /* Connection/DHCP never holds up the HMI boot. */
     if(!wifi_service_start())ESP_LOGE(TAG,"Wi-Fi task creation failed");
 #endif
+#if CONFIG_TV4_CAN_HEARTBEAT
+    if(!tv4_hmi_can_start())ESP_LOGE(TAG,"CAN heartbeat worker unavailable");
+#endif
     MEMORY_PHASE(TV4_MEM_WIFI_STARTED);
 #if CONFIG_TV4_OTA_MEMORY_BENCH || CONFIG_TV4_UTC_TLS_BENCH
     uint32_t bench_ready=tick_ms();bool bench_requested=false;
@@ -186,6 +196,9 @@ void app_main(void) {
         }
 #endif
         if(display_failed)dashboard_post_event(EV_DISPLAY_FAULT);
+#if CONFIG_TV4_CAN_HEARTBEAT
+        dashboard_set_controller_link(tv4_hmi_can_online());
+#endif
         dashboard_update(); lv_timer_handler();
 #if CONFIG_TV4_OTA_ENABLED
         tv4_ota_service_health(!display_failed && (uint32_t)(tick_ms()-last_good_touch)<500);

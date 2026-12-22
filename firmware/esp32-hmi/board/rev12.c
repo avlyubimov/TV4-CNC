@@ -1,10 +1,10 @@
 /* SPDX-FileCopyrightText: 2022 Espressif Systems (Shanghai) CO LTD
  * SPDX-License-Identifier: CC0-1.0
- * Display-only bench adapter. Pin/timing sources:
+ * Display/touch adapter with an explicit CAN bench selector. Pin/timing sources:
  * Waveshare Rev 1.2 schematic and official 09_lvgl_v9_demo at
  * bc51a84b30c0cea018fee6e0d7427ec10102060e.
  * RGB setup derived from vendor CC0-1.0 / Espressif example (2022).
- * No CAN, GPIO19/20 configuration, or motion outputs. */
+ * GPIO19/20 are only assigned by the opt-in CAN adapter. No motion outputs. */
 #include "rev12.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -31,11 +31,21 @@ static esp_err_t expander(uint8_t addr,uint8_t value) {
     return i2c_master_transmit(device,&value,1,20); /* API timeout is milliseconds. */
 }
 esp_err_t board_rev12_backlight(bool on) {
-    uint8_t next=(outputs & ~0x24u) | (on?0x04u:0); /* Always keep EXIO5 low: USB. */
+    uint8_t next=(outputs & ~0x04u) | (on?0x04u:0); /* Preserve the selector latch. */
     esp_err_t err=expander(0x38,next);
     if(err==ESP_OK) outputs=next;
     return err;
 }
+#if CONFIG_TV4_CAN_HEARTBEAT
+esp_err_t board_rev12_select_can(bool can)
+{
+    uint8_t next = (outputs & ~0x20u) | (can ? 0x20u : 0);
+    esp_err_t err = expander(0x38, next);
+    if (err == ESP_OK)
+        outputs = next;
+    return err;
+}
+#endif
 static void poll_touch(void *arg) {
     (void)arg;uint32_t errors=0,stack=0,last_stack=0;
     for(;;) {
@@ -72,7 +82,7 @@ esp_err_t board_rev12_init(esp_lcd_panel_handle_t *panel) {
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus,&mode_config,&ch422g_mode),TAG,"CH422G mode device");
     ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus,&output_config,&ch422g_output),TAG,"CH422G output device");
     /* Set latch before output mode: SD remains deselected; backlight stays off.
-       Unlike vendor 0x2c/0x2e sequence, USB_SEL never goes high (CAN mode). */
+       Leave the USB mux selected during display and touch bring-up. */
     ESP_RETURN_ON_ERROR(expander(0x38,0x18),TAG,"CH422G latch");
     ESP_RETURN_ON_ERROR(expander(0x24,0x01),TAG,"CH422G mode");
     gpio_config_t int_pin={.pin_bit_mask=1ULL<<4,.mode=GPIO_MODE_OUTPUT};

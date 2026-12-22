@@ -134,6 +134,13 @@ jobs:
             cp 'build-idf-${{ matrix.sdk }}-rev12-ota-reproducible-memory-diagnostics-restart-trace/validation.json' build-ci-evidence/operator-restart-validation.json
             sha256sum -c build-ci-evidence/locks-before-diagnostics.sha256
           fi
+      - name: Build the receive-only CAN heartbeat profile (no hardware)
+        if: matrix.profile == 'rev12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TV4_CAN_HEARTBEAT=1 ./tools/build_idf.sh rev12-ota '${{ matrix.sdk }}' local > build-ci-evidence/can-heartbeat.log 2>&1
+          cp 'build-idf-${{ matrix.sdk }}-rev12-ota-can/validation.json' build-ci-evidence/can-heartbeat.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

@@ -32,6 +32,14 @@ config TV4_OTA_ENABLED
         trust/context and measured resource policy must be provisioned before
         operator-triggered HTTPS/installation. No key/version defaults, eFuse,
         CAN or motion control. Ordinary profiles retain factory-only layout.
+config TV4_CAN_HEARTBEAT
+    bool "Monitor the F407 heartbeat on the isolated Rev 1.2 CAN bench"
+    depends on TV4_OTA_ENABLED && ESP_CONSOLE_UART_DEFAULT
+    default n
+    help
+        Selects CAN on the shared GPIO19/20 path. Use the separate UART1
+        connector for the console. CAN only updates the link indicator.
+        Requires the matching F407 bench profile and no connected drives.
 config TV4_OTA_MEMORY_DIAGNOSTICS
     bool "Enable finite OTA memory phase tracing (explicit diagnostic build only)"
     depends on TV4_OTA_ENABLED
