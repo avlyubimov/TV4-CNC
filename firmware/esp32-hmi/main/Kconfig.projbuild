@@ -6,6 +6,14 @@ config TV4_BOARD_REV12
         Initializes display/touch only, never CAN or machine outputs.
         Enable only after verifying PCB revision and backing up factory firmware.
         The default build is a headless simulation and initializes no peripherals.
+config TV4_PROGRAM_SD
+    bool "Read program files from the Rev 1.2 microSD slot (bench)"
+    depends on TV4_BOARD_REV12 && !APP_REPRODUCIBLE_BUILD
+    default n
+    help
+        Access the card only on an explicit screen action. List program files
+        and preview text without formatting, saving or executing programs.
+        Use only on the verified Rev 1.2 connector layout.
 config TV4_OTA_MEMORY_BENCH
     bool "Run finite PSRAM workspace allocation probe (explicit bench image only)"
     depends on TV4_BOARD_REV12 && SPIRAM

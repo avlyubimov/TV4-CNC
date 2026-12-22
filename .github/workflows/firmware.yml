@@ -141,6 +141,13 @@ jobs:
           set -euo pipefail
           TV4_CAN_HEARTBEAT=1 ./tools/build_idf.sh rev12-ota '${{ matrix.sdk }}' local > build-ci-evidence/can-heartbeat.log 2>&1
           cp 'build-idf-${{ matrix.sdk }}-rev12-ota-can/validation.json' build-ci-evidence/can-heartbeat.json
+      - name: Build microSD program preview (no hardware)
+        if: matrix.profile == 'rev12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TV4_PROGRAM_SD=1 ./tools/build_idf.sh rev12-ota '${{ matrix.sdk }}' local > build-ci-evidence/program-sd.log 2>&1
+          cp 'build-idf-${{ matrix.sdk }}-rev12-ota-program-sd/validation.json' build-ci-evidence/program-sd.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

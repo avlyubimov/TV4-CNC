@@ -4,6 +4,8 @@
 #include "tools_view.h"
 #include "wifi_view.h"
 #include "firmware_view.h"
+#include "program_storage.h"
+#include <string.h>
 #include <stdint.h>
 #include <stdio.h>
 #ifdef ESP_PLATFORM
@@ -20,6 +22,12 @@ static dashboard_view_t view, pending_view;
 static bool view_requested;
 static lv_obj_t *home_objects[96], *navigation[6], *diag_panel, *log_panel, *tools_panel, *wifi_panel;
 static lv_obj_t *settings_panel;
+static lv_obj_t *program_panel,*program_refresh,*program_status_text,*program_title,*program_note;
+static lv_obj_t *program_buttons[PROGRAM_LIST_CAPACITY],*program_lines[PROGRAM_ROWS];
+static char program_names[PROGRAM_LIST_CAPACITY][PROGRAM_NAME_SIZE];
+static unsigned program_count;
+static int program_intent;
+static bool program_busy;
 static firmware_view_t firmware_view;
 static firmware_info_t firmware_info;
 void dashboard_set_firmware_info(const firmware_info_t *info) {
@@ -212,7 +220,7 @@ static void nav_event(lv_event_t *event) {
     dashboard_set_view((dashboard_view_t)(uintptr_t)lv_event_get_user_data(event));
 }
 bool dashboard_set_view(dashboard_view_t requested) {
-    if(requested<VIEW_HOME || requested>VIEW_FIRMWARE) return false;
+    if(requested<VIEW_HOME || requested>VIEW_PROGRAM) return false;
     pending_view=requested; view_requested=true; return true;
 }
 dashboard_view_t dashboard_get_view(void) { return view; }
@@ -249,6 +257,104 @@ static void journal_filter_event(lv_event_t *event) {
     log_page = 0;
     view_valid = false;
 }
+static void program_click(lv_event_t *event) {
+    if(!program_busy)
+        program_intent=(int)(uintptr_t)lv_event_get_user_data(event);
+}
+static void program_list_controls(void) {
+    for(unsigned i=0;i<PROGRAM_LIST_CAPACITY;i++) {
+        lv_obj_t *row=program_buttons[i];
+        if(i>=program_count)lv_obj_add_flag(row,LV_OBJ_FLAG_HIDDEN);
+        else {
+            lv_obj_remove_flag(row,LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(lv_obj_get_child(row,0),program_names[i]);
+        }
+        lv_obj_set_state(row,LV_STATE_DISABLED,program_busy);
+    }
+    lv_obj_set_state(program_refresh,LV_STATE_DISABLED,program_busy);
+}
+static void create_program_view(lv_obj_t *root) {
+    program_panel=panel(root,89,56,705,347,0x14212b);
+    lv_obj_t *title=label(program_panel,tr(NULL,S_PROGRAM),14,10,450);
+    lv_obj_set_style_text_font(title,&tv4_ru_20,0);
+    program_refresh=button(program_panel,S_PROGRAM_SCAN,-1,520,9,169,39,false);
+    lv_obj_add_flag(program_refresh,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(program_refresh,program_click,LV_EVENT_CLICKED,NULL);
+    program_status_text=label(program_panel,tr(NULL,S_PROGRAM_INSERT),14,42,492);
+    if(!program_storage_available()) {
+        lv_obj_add_flag(program_refresh,LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text_static(program_status_text,tr(NULL,S_PROGRAM_OFF));
+    }
+    lv_obj_t *list=panel(program_panel,14,70,241,262,0x1a2935);
+    lv_obj_add_flag(list,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(list,LV_DIR_VER);
+    for(unsigned i=0;i<PROGRAM_LIST_CAPACITY;i++) {
+        lv_obj_t *row=button(list,S_EMPTY,-1,7,6+44*(int)i,222,38,false);
+        lv_obj_add_flag(row,LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(row,program_click,LV_EVENT_CLICKED,(void *)(uintptr_t)(i+1));
+        lv_obj_t *caption=lv_obj_get_child(row,0);
+        lv_obj_set_width(caption,200);
+        lv_obj_set_style_text_align(caption,LV_TEXT_ALIGN_CENTER,0);
+        lv_label_set_long_mode(caption,LV_LABEL_LONG_DOT);
+        program_buttons[i]=row;
+    }
+    lv_obj_t *text=panel(program_panel,269,70,420,262,0x121f28);
+    program_title=label(text,tr(NULL,S_PROGRAM_PREVIEW),12,10,395);
+    lv_label_set_long_mode(program_title,LV_LABEL_LONG_DOT);
+    for(unsigned i=0;i<PROGRAM_ROWS;i++) {
+        lv_obj_t *line=label(text,"",12,35+20*(int)i,394);
+        lv_label_set_long_mode(line,LV_LABEL_LONG_DOT);
+        program_lines[i]=line;
+    }
+    program_note=label(text,"",12,239,395);
+    muted(program_note);
+    program_list_controls();
+}
+static void clear_program_preview(void) {
+    lv_label_set_text_static(program_title,tr(NULL,S_PROGRAM_PREVIEW));
+    lv_label_set_text_static(program_note,"");
+    for(unsigned i=0;i<PROGRAM_ROWS;i++)lv_label_set_text_static(program_lines[i],"");
+}
+static void update_program_view(void) {
+    static program_result result;
+    if(program_busy && program_storage_poll(&result)) {
+        program_busy=false;
+        clear_program_preview();
+        if(result.status!=PROGRAM_OK) {
+            static const string_id message[]={
+                [PROGRAM_UNAVAILABLE]=S_PROGRAM_OFF,[PROGRAM_CARD_ERROR]=S_PROGRAM_CARD_ERROR,
+                [PROGRAM_READ_ERROR]=S_PROGRAM_READ_ERROR,[PROGRAM_FILE_CHANGED]=S_PROGRAM_CHANGED,
+                [PROGRAM_NOT_TEXT]=S_PROGRAM_TEXT_INVALID,[PROGRAM_RESTART_REQUIRED]=S_PROGRAM_RESTART,
+            };
+            lv_label_set_text_static(program_status_text,tr(NULL,message[result.status]));
+            if(result.status!=PROGRAM_NOT_TEXT)program_count=0;
+        } else if(result.kind==PROGRAM_LIST) {
+            program_count=result.list.count;
+            memcpy(program_names,result.list.names,sizeof(program_names));
+            string_id status=program_count?(result.list.more?S_PROGRAM_LIMIT:S_PROGRAM_FILES):S_PROGRAM_NONE;
+            lv_label_set_text_static(program_status_text,tr(NULL,status));
+        } else {
+            lv_label_set_text_static(program_status_text,tr(NULL,S_PROGRAM_FILES));
+            lv_label_set_text(program_title,result.preview.name);
+            for(unsigned i=0;i<result.preview.count;i++)
+                lv_label_set_text_fmt(program_lines[i],"%2u  %s",i+1,result.preview.rows[i]);
+            if(result.preview.more)lv_label_set_text_static(program_note,tr(NULL,S_PROGRAM_MORE));
+        }
+        program_list_controls();
+    }
+    if(program_intent<0)return;
+    program_request request={.kind=PROGRAM_LIST};
+    unsigned index=(unsigned)program_intent;
+    program_intent=-1;
+    if(index) {
+        if(index>program_count)return;
+        request.kind=PROGRAM_PREVIEW;
+        memcpy(request.name,program_names[index-1],sizeof(request.name));
+    }
+    program_busy=program_storage_request(&request);
+    lv_label_set_text_static(program_status_text,tr(NULL,program_busy?S_PROGRAM_BUSY:S_PROGRAM_READ_ERROR));
+    program_list_controls();
+}
 static void apply_view(void) {
     if(!view_requested) return;
     view=pending_view; view_requested=false; view_valid=false;
@@ -260,6 +366,10 @@ static void apply_view(void) {
     if(view==VIEW_DIAGNOSTICS) lv_obj_remove_flag(diag_panel,LV_OBJ_FLAG_HIDDEN);
     if(view==VIEW_LOG) lv_obj_remove_flag(log_panel,LV_OBJ_FLAG_HIDDEN);
     if(view==VIEW_TOOLS) lv_obj_remove_flag(tools_panel,LV_OBJ_FLAG_HIDDEN);
+    if(view==VIEW_PROGRAM) {
+        if(!program_panel)create_program_view(lv_screen_active());
+        lv_obj_remove_flag(program_panel,LV_OBJ_FLAG_HIDDEN);
+    } else if(program_panel)lv_obj_add_flag(program_panel,LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(wifi_panel,LV_OBJ_FLAG_HIDDEN);
     if(view==VIEW_WIFI) { lv_obj_remove_flag(wifi_panel,LV_OBJ_FLAG_HIDDEN);wifi_view_show(); }
     else wifi_view_hide();
@@ -271,7 +381,7 @@ static void apply_view(void) {
         firmware_view_update(&firmware_view,&firmware_info);
     }
     for(unsigned i=0;i<6;i++) {
-        bool selected=(i==0 && view==VIEW_HOME)||(i==4 && view==VIEW_DIAGNOSTICS)||(i==5 && view==VIEW_LOG)||(i==2 && view==VIEW_TOOLS)||
+        bool selected=(i==0 && view==VIEW_HOME)||(i==1 && view==VIEW_PROGRAM)||(i==4 && view==VIEW_DIAGNOSTICS)||(i==5 && view==VIEW_LOG)||(i==2 && view==VIEW_TOOLS)||
             (i==3 && (view==VIEW_WIFI || view==VIEW_SETTINGS || view==VIEW_FIRMWARE));
         lv_obj_set_style_bg_opa(navigation[i],selected?LV_OPA_COVER:LV_OPA_TRANSP,0);
         lv_obj_set_style_border_opa(navigation[i],selected?LV_OPA_COVER:LV_OPA_TRANSP,0);
@@ -423,6 +533,7 @@ static void refresh_journal(void) {
 }
 void dashboard_create(void) {
     settings_panel=NULL;firmware_view=(firmware_view_t){0};firmware_info_reset(&firmware_info);
+    program_panel=NULL;program_intent=-1;program_busy=false;program_count=0;
     zero_requested=zero_close=false;zero_dialog=NULL;
     override_pending=false;
     resource_view=resource_requested=false;
@@ -450,6 +561,8 @@ void dashboard_create(void) {
     icon(tab,&tv4_icon_hand,9,6,22);
     lv_obj_align(lv_obj_get_child(tab,0),LV_ALIGN_RIGHT_MID,-6,0);
     tab=button(s,S_PROGRAM,-1,350,6,124,34,false);
+    lv_obj_add_flag(tab,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(tab,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_PROGRAM);
     icon(tab,&tv4_icon_code,9,7,20);
     lv_obj_align(lv_obj_get_child(tab,0),LV_ALIGN_RIGHT_MID,-9,0);
     frame_control=button(s,S_MACHINE_TAG,EV_FRAME_TOGGLE,480,6,98,34,false);
@@ -478,10 +591,9 @@ void dashboard_create(void) {
         lv_obj_set_style_shadow_color(n,lv_color_hex(0x009fff),0);
         lv_obj_t *t=lv_obj_get_child(n,0);lv_obj_align(t,LV_ALIGN_BOTTOM_MID,0,-4);
         icon(n,icons[i],27,6,21);
-        if(i==0 || i==2 || i==3 || i==4 || i==5) {
-            lv_obj_add_flag(n,LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_add_event_cb(n,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)(i==0?VIEW_HOME:i==2?VIEW_TOOLS:i==3?VIEW_SETTINGS:i==4?VIEW_DIAGNOSTICS:VIEW_LOG));
-        }
+        static const dashboard_view_t targets[]={VIEW_HOME,VIEW_PROGRAM,VIEW_TOOLS,VIEW_SETTINGS,VIEW_DIAGNOSTICS,VIEW_LOG};
+        lv_obj_add_flag(n,LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(n,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)targets[i]);
         if(i) {
             lv_obj_set_style_bg_opa(n,LV_OPA_TRANSP,0);lv_obj_set_style_border_opa(n,LV_OPA_TRANSP,0);
             lv_obj_set_style_shadow_opa(n,LV_OPA_TRANSP,0);muted(t);
@@ -644,6 +756,7 @@ void dashboard_update(void) {
         }
     }
     apply_view();
+    if(program_panel)update_program_view();
     bool was_connected=model.connected;
     model_tick(&model,lv_tick_get());
     if(was_connected && !model.connected)diag_increment(&diagnostics.record.mock_can_timeouts);

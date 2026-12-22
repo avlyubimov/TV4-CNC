@@ -13,6 +13,9 @@
 #include "firmware_view.h"
 #include "tools_view.h"
 #include "tool_storage.h"
+#include "program_storage.h"
+#include <unistd.h>
+#include <sys/stat.h>
 static bool ota_fixture;
 static tv4_update_snapshot ota_sample;
 static unsigned ota_posts;static tv4_update_command ota_posted;
@@ -46,6 +49,21 @@ bool __wrap_tool_storage_poll(tool_store_result *result) {
     if(!tool_result_ready)return false;
     *result=tool_result;
     tool_result_ready=false;
+    return true;
+}
+static const char *program_fixture;
+static bool program_pending;
+static program_result program_reply;
+bool __wrap_program_storage_available(void) { return program_fixture!=NULL; }
+bool __wrap_program_storage_request(const program_request *request) {
+    assert(program_fixture && !program_pending);
+    program_read_files(program_fixture,request,&program_reply);
+    program_pending=true;
+    return true;
+}
+bool __wrap_program_storage_poll(program_result *out) {
+    if(!program_pending)return false;
+    *out=program_reply;program_pending=false;
     return true;
 }
 static uint32_t pixels[800*480];
@@ -224,6 +242,71 @@ static void tool_storage_preview(lv_obj_t *root) {
     tool_fixture=false;
     press(root,S_HOME);
 }
+static void program_view_preview(lv_obj_t *root) {
+    char directory[]="/tmp/tv4-program-preview.XXXXXX";
+    assert(mkdtemp(directory));
+    char program[96],other[96],bad[96],folder[96],alias[96];
+    snprintf(program,sizeof(program),"%s/PASS_01.NGC",directory);
+    snprintf(other,sizeof(other),"%s/settings.txt",directory);
+    snprintf(bad,sizeof(bad),"%s/BINARY.NC",directory);
+    snprintf(folder,sizeof(folder),"%s/FOLDER.NC",directory);
+    snprintf(alias,sizeof(alias),"%s/LINK.TAP",directory);
+    FILE *file=fopen(program,"wb");assert(file);
+    fputs("(PREVIEW)\r\nN10 G21\r\n",file);
+    for(unsigned i=0;i<20;i++)fprintf(file,"N%u (LINE)\n",20+i);
+    assert(fclose(file)==0);
+    file=fopen(other,"wb");assert(file && fclose(file)==0);
+    file=fopen(bad,"wb");assert(file && fputc(0,file)==0 && fclose(file)==0);
+    assert(mkdir(folder,0700)==0 && symlink(program,alias)==0);
+    program_request rejected={.kind=PROGRAM_PREVIEW,.name="../bad.nc"};
+    program_result report;
+    program_read_files(directory,&rejected,&report);
+    assert(report.status==PROGRAM_FILE_CHANGED);
+    strcpy(rejected.name,"LINK.TAP");
+    program_read_files(directory,&rejected,&report);
+    assert(report.status==PROGRAM_FILE_CHANGED);
+    program_fixture=directory;
+
+    press(root,S_PROGRAM);
+    assert(dashboard_get_view()==VIEW_PROGRAM && find_button(root,tr(NULL,S_PROGRAM_SCAN)));
+    model_t before=dashboard_snapshot();
+    press(root,S_PROGRAM_SCAN);
+    assert(has_label(root,tr(NULL,S_PROGRAM_BUSY)));
+    dashboard_update();check_dashboard_layout(root);
+    assert(find_button(root,"PASS_01.NGC") && find_button(root,"BINARY.NC"));
+    assert(!find_button(root,"settings.txt") && !find_button(root,"FOLDER.NC") && !find_button(root,"LINK.TAP"));
+    press_text(root,"PASS_01.NGC");
+    dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root," 1  (PREVIEW)") && has_label(root," 2  N10 G21"));
+    assert(has_label(root,tr(NULL,S_PROGRAM_MORE)));
+    save_frame("program-preview");
+    press_text(root,"BINARY.NC");
+    dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_TEXT_INVALID)));
+    assert(unlink(program)==0);
+    press_text(root,"PASS_01.NGC");
+    dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)) && !find_button(root,"PASS_01.NGC"));
+    assert(unlink(other)==0 && unlink(alias)==0 && unlink(bad)==0 && rmdir(folder)==0);
+    press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_NONE)));
+    char extra[PROGRAM_LIST_CAPACITY+1][96];
+    for(unsigned i=0;i<=PROGRAM_LIST_CAPACITY;i++) {
+        snprintf(extra[i],sizeof(extra[i]),"%s/FILE_%u_LONG_PROGRAM_NAME.NC",directory,i);
+        file=fopen(extra[i],"wb");assert(file && fclose(file)==0);
+    }
+    press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_LIMIT)));
+    for(unsigned i=0;i<=PROGRAM_LIST_CAPACITY;i++)assert(unlink(extra[i])==0);
+    assert(rmdir(directory)==0);
+    press(root,S_PROGRAM_SCAN);
+    dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_READ_ERROR)));
+    model_t after=dashboard_snapshot();
+    assert(after.mode==before.mode && after.x_um==before.x_um && after.z_um==before.z_um);
+    press(root,S_HOME);
+    program_fixture=NULL;
+}
 static void firmware_navigation(lv_obj_t *root,lv_obj_t *wifi_password) {
     unsigned children=lv_obj_get_child_count(root);
     model_t before=dashboard_snapshot();
@@ -284,7 +367,7 @@ static void firmware_navigation(lv_obj_t *root,lv_obj_t *wifi_password) {
     save_frame("firmware-info-fault");
     press(root,S_STOP);assert(dashboard_snapshot().mode==FAULT);
     press(root,S_FW_BACK);press(root,S_HOME);assert(dashboard_snapshot().mode==FAULT);
-    assert(!dashboard_set_view((dashboard_view_t)(VIEW_FIRMWARE+1)));
+    assert(!dashboard_set_view((dashboard_view_t)(VIEW_PROGRAM+1)));
     puts("Firmware UI PASS: local/simulator/unknown/31-byte/profile states, Wi-Fi editor cleanup, "
         "64 navigation cycles with identical host-pool free bytes, persistent STOP/fault/no motion");
 }
@@ -655,6 +738,10 @@ int main(int argc,char **argv) {
     assert(has_label(root,"T02") && has_label(root,"0.800"));
     firmware_navigation(root,wifi_password);
     tool_storage_preview(root);
+    assert(dashboard_post_event(EV_ACK));
+    assert(dashboard_post_event(EV_NEW_SIM));
+    dashboard_update();
+    program_view_preview(root);
     ota_preview(root);
     puts("LVGL 9 render and Cyrillic coverage passed"); return 0;
 }

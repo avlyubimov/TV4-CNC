@@ -11,6 +11,11 @@ signed_check_bench="${TV4_OTA_SIGNED_CHECK_BENCH:-0}"
 restart_bench="${TV4_OTA_RESTART_BENCH:-0}"
 restart_trace="${TV4_OTA_RESTART_TRACE:-0}"
 reproducible="${TV4_REPRODUCIBLE_BUILD:-0}"
+program_sd="${TV4_PROGRAM_SD:-0}"
+case "$program_sd" in 0|1) ;; *) echo 'TV4_PROGRAM_SD must be 0 or 1' >&2; exit 2 ;; esac
+if [[ "$program_sd" == 1 && ( "$profile" == headless || "$reproducible" != 0 ) ]]; then
+  echo 'microSD preview requires explicit hardware profile and is not in the release configuration' >&2; exit 2
+fi
 can_heartbeat="${TV4_CAN_HEARTBEAT:-0}"
 case "$can_heartbeat" in 0|1) ;; *) echo 'TV4_CAN_HEARTBEAT must be 0 or 1' >&2; exit 2 ;; esac
 if [[ "$can_heartbeat" == 1 && ( "$profile" != rev12-ota || "$memory_diagnostics" != 0 || "$reproducible" != 0 || -n "${TV4_OTA_CONTEXT:-}" ) ]]; then
@@ -82,6 +87,7 @@ if [[ "$mode" == docker ]]; then
     -e "TV4_OTA_RESTART_TRACE=$restart_trace" \
     -e "TV4_REPRODUCIBLE_BUILD=$reproducible" \
     -e "TV4_CAN_HEARTBEAT=$can_heartbeat" \
+    -e "TV4_PROGRAM_SD=$program_sd" \
     -v "$project_root:/project" -w /project "$image" \
     bash /project/tools/build_idf.sh "$profile" "$version" local
 elif [[ "$mode" != local ]]; then
@@ -97,6 +103,7 @@ actual="$(idf.py --version)"
 if [[ "$actual" != "ESP-IDF v$version" ]]; then echo "Wrong SDK: $actual (expected v$version)" >&2; exit 2; fi
 build="$project_root/build-idf-$version-$profile"
 if [[ "$can_heartbeat" == 1 ]]; then build+="-can"; fi
+if [[ "$program_sd" == 1 ]]; then build+="-program-sd"; fi
 if [[ "$reproducible" == 1 ]]; then build+="-reproducible"; fi
 if [[ "$memory_diagnostics" == 1 ]]; then build+="-memory-diagnostics"; fi
 if [[ "$worker_stack_bench" == 1 ]]; then build+="-worker-stack-bench"; fi
@@ -109,6 +116,11 @@ if [[ -n "$project_version" ]]; then version_args+=("-DPROJECT_VER=$project_vers
 defaults="$project_root/firmware/esp32-hmi/sdkconfig.defaults"
 if [[ "$profile" != headless ]]; then defaults+=";$project_root/firmware/esp32-hmi/sdkconfig.rev12"; fi
 if [[ "$profile" == rev12-ota ]]; then defaults+=";$project_root/firmware/esp32-hmi/sdkconfig.ota"; fi
+program_args=()
+if [[ "$program_sd" == 1 ]]; then
+  defaults+=";$project_root/firmware/esp32-hmi/sdkconfig.program-sd"
+  program_args+=(--program-sd)
+fi
 can_args=()
 if [[ "$can_heartbeat" == 1 ]]; then
   defaults+=";$project_root/firmware/esp32-hmi/sdkconfig.can-heartbeat"
@@ -152,4 +164,4 @@ ota_args=()
 if [[ -n "${TV4_OTA_CONTEXT:-}" ]]; then ota_args+=("-DTV4_OTA_CONTEXT=$(realpath -- "$TV4_OTA_CONTEXT")"); else ota_args+=("-DTV4_OTA_CONTEXT="); fi
 idf.py -C "$project_root/firmware/esp32-hmi" -B "$build" \
   -DIDF_TARGET=esp32s3 "-DSDKCONFIG=$build/sdkconfig" "-DSDKCONFIG_DEFAULTS=$defaults" "${version_args[@]}" "${ota_args[@]}" build
-python "$project_root/tools/check_idf_build.py" "$build" "$profile" "$version" "${memory_args[@]}" "${reproducible_args[@]}" "${can_args[@]}"
+python "$project_root/tools/check_idf_build.py" "$build" "$profile" "$version" "${memory_args[@]}" "${reproducible_args[@]}" "${can_args[@]}" "${program_args[@]}"
