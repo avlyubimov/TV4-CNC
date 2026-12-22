@@ -11,6 +11,8 @@
 #include "src/widgets/buttonmatrix/lv_buttonmatrix_private.h"
 #include "layout_checks.h"
 #include "firmware_view.h"
+#include "tools_view.h"
+#include "tool_storage.h"
 static bool ota_fixture;
 static tv4_update_snapshot ota_sample;
 static unsigned ota_posts;static tv4_update_command ota_posted;
@@ -22,6 +24,29 @@ void __wrap_tv4_ota_service_snapshot(tv4_update_snapshot *out) {
 bool __wrap_tv4_ota_service_request(tv4_update_command cmd) {
     if(!ota_fixture)return __real_tv4_ota_service_request(cmd);
     ota_posts++;ota_posted=cmd;return true;
+}
+static bool tool_fixture,tool_result_ready;
+static tool_store_result tool_result;
+static tools_t tool_request;
+static unsigned tool_requests;
+bool __real_tool_storage_start(void);
+bool __real_tool_storage_submit(const tools_t *tools);
+bool __real_tool_storage_poll(tool_store_result *result);
+bool __wrap_tool_storage_start(void) {
+    return tool_fixture || __real_tool_storage_start();
+}
+bool __wrap_tool_storage_submit(const tools_t *tools) {
+    if(!tool_fixture)return __real_tool_storage_submit(tools);
+    tool_request=*tools;
+    tool_requests++;
+    return true;
+}
+bool __wrap_tool_storage_poll(tool_store_result *result) {
+    if(!tool_fixture)return __real_tool_storage_poll(result);
+    if(!tool_result_ready)return false;
+    *result=tool_result;
+    tool_result_ready=false;
+    return true;
 }
 static uint32_t pixels[800*480];
 _Alignas(4) static uint8_t drawbuf[800*40*4];
@@ -143,6 +168,62 @@ static void journal_preview(lv_obj_t *root) {
 }
 LV_FONT_DECLARE(tv4_ru_20);
 LV_FONT_DECLARE(tv4_ru_12);
+static void tool_storage_preview(lv_obj_t *root) {
+    assert(dashboard_post_event(EV_ACK));
+    dashboard_update();
+    press(root,S_TOOLS);
+    tool_fixture=true;
+    tools_view_storage_start();
+    assert(has_label(root,tr(NULL,S_TOOL_LOADING)));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_SAVE)),LV_STATE_DISABLED));
+    model_t before=dashboard_snapshot();
+    tool_result=(tool_store_result){.status=TOOL_STORE_LOADED};
+    tools_init(&tool_result.tools);
+    tool_geometry_t geometry={.x_um=-350,.z_um=1100,.radius_um=750};
+    assert(tools_save(&tool_result.tools,3,&geometry) && tools_activate(&tool_result.tools,3));
+    tool_result_ready=true;
+    dashboard_update();
+    check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_TOOL_STORAGE_READY)));
+    assert(dashboard_snapshot().tools.active==3);
+    assert(dashboard_snapshot().tools.geometry[3].x_um==-350);
+    assert(dashboard_snapshot().x_um==before.x_um);
+
+    press_text(root,"-0,350");
+    press(root,S_CLEAR);press_text(root,"±");press_text(root,"0");
+    press_text(root,",");press_text(root,"2");press_text(root,"5");press(root,S_ACCEPT);
+    assert(tool_requests==0);
+    press(root,S_SAVE);
+    assert(tool_requests==1 && tool_request.geometry[3].x_um==-250);
+    assert(has_label(root,tr(NULL,S_TOOL_STORAGE_WRITING)));
+    press(root,S_SAVE);
+    assert(tool_requests==1);
+
+    tool_result=(tool_store_result){.status=TOOL_STORE_WRITE_FAILED};
+    tool_result_ready=true;
+    dashboard_update();
+    check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_TOOL_STORAGE_FAILED)));
+    assert(dashboard_snapshot().tools.geometry[3].x_um==-250);
+    press(root,S_SAVE);
+    assert(tool_requests==2);
+    tool_result=(tool_store_result){.status=TOOL_STORE_SAVED};
+    tool_result_ready=true;
+    dashboard_update();
+    check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_TOOL_STORAGE_SAVED)));
+    save_frame("tools-storage");
+
+    char first_tool[80];
+    snprintf(first_tool,sizeof(first_tool),tr(NULL,S_FMT_TOOL_ROW),1,tr(NULL,S_TOOL_SHORT_1));
+    press_text(root,first_tool);
+    press(root,S_ACTIVATE);
+    assert(tool_requests==3 && tool_request.active==0);
+    tool_result_ready=true;
+    dashboard_update();
+    tool_fixture=false;
+    press(root,S_HOME);
+}
 static void firmware_navigation(lv_obj_t *root,lv_obj_t *wifi_password) {
     unsigned children=lv_obj_get_child_count(root);
     model_t before=dashboard_snapshot();
@@ -573,6 +654,7 @@ int main(int argc,char **argv) {
     save_frame("tools");press(root,S_HOME);check_dashboard_layout(root);
     assert(has_label(root,"T02") && has_label(root,"0.800"));
     firmware_navigation(root,wifi_password);
+    tool_storage_preview(root);
     ota_preview(root);
     puts("LVGL 9 render and Cyrillic coverage passed"); return 0;
 }

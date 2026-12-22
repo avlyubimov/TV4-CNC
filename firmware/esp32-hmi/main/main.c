@@ -1,6 +1,7 @@
 #include "sdkconfig.h"
 #include <inttypes.h>
 #include "dashboard.h"
+#include "tools_view.h"
 #include "boot_view.h"
 #include "wifi_service.h"
 #include "export.h"
@@ -177,6 +178,7 @@ void app_main(void) {
     if(!tv4_hmi_can_start())ESP_LOGE(TAG,"CAN heartbeat worker unavailable");
 #endif
     MEMORY_PHASE(TV4_MEM_WIFI_STARTED);
+    tools_view_storage_start();
 #if CONFIG_TV4_OTA_MEMORY_BENCH || CONFIG_TV4_UTC_TLS_BENCH
     uint32_t bench_ready=tick_ms();bool bench_requested=false;
 #endif
