@@ -14,6 +14,8 @@ LV_FONT_DECLARE(tv4_digits_36);
 LV_FONT_DECLARE(tv4_digits_32);
 static model_t model, rendered;
 static diagnostics_t diagnostics;
+static lv_obj_t *panel_clock,*clock_caption,*temperature,*voltage;
+static uint64_t displayed_uptime_minutes;
 diagnostics_t *dashboard_diagnostics(void) { return &diagnostics; }
 static bool view_valid;
 static dashboard_view_t view, pending_view;
@@ -46,8 +48,6 @@ static bool zero_requested,zero_close;
 static event_t zero_action;
 static lv_obj_t *status, *x_value, *z_value;
 static lv_obj_t *can_badge, *controller_link;
-static lv_obj_t *panel_clock,*clock_caption,*temperature,*voltage;
-static uint64_t displayed_uptime_minutes;
 static bool controller_online;
 static lv_obj_t *increments[4], *rpm_value, *speed_value, *rpm_set_value, *feed_rev_value, *rpm_arc;
 LV_FONT_DECLARE(tv4_ru_14);
