@@ -2,6 +2,12 @@
 #include "registers.h"
 #include "memory_init.h"
 #include "bench_build_identity.h"
+#ifdef TV4_BENCH_CAN_HEARTBEAT
+#include "can_heartbeat.h"
+#define TV4_BENCH_PROFILE "stm32f407vg-hsi-can-heartbeat-v1"
+#else
+#define TV4_BENCH_PROFILE "stm32f407vg-hsi-no-motion-v1"
+#endif
 
 extern uint32_t __data_load__,__data_start__,__data_end__,__bss_start__,__bss_end__;
 extern uint32_t __ccm_start__,__ccm_end__,__stack_bottom__,__stack_top__;
@@ -18,7 +24,7 @@ static volatile uint32_t fault_latched;
 uint32_t SystemCoreClock=TV4_BENCH_HSI_HZ;
 const tv4_bench_build_identity tv4_bench_build __attribute__((section(".bench_build"),used))={
     UINT32_C(0x54563442),TV4_BENCH_ABI,TV4_BENCH_HSI_HZ,1024,TV4_BENCH_SOURCE_DIRTY,
-    TV4_BENCH_SOURCE_COMMIT,"stm32f407vg-hsi-no-motion-v1"
+    TV4_BENCH_SOURCE_COMMIT,TV4_BENCH_PROFILE
 };
 
 static void barrier(void){__asm volatile("dsb\nisb":::"memory");}
@@ -87,6 +93,9 @@ _Noreturn void tv4_bench_entry(void)
     tv4_bench_diag.ccm_probe_pass=1;tv4_bench_diag.stack_guards_pass=guards_ok()?1u:0u;
     if(tv4_bench_diag.stack_guards_pass==0)fail(TV4_BENCH_STACK,NULL);
     tv4_bench_diag.state=TV4_BENCH_RUNNING;tv4_bench_tick_start();barrier();__asm volatile("cpsie i":::"memory");
+#ifdef TV4_BENCH_CAN_HEARTBEAT
+    bool can_ready=tv4_f407_can_start();
+#endif
     uint32_t last=0;
     for(;;) {
         uint32_t request=tv4_bench_diag.request;
@@ -100,6 +109,10 @@ _Noreturn void tv4_bench_entry(void)
         if(tv4_bench_feed_due(now,&last,(tv4_bench_state)tv4_bench_diag.state,guards)) {
             tv4_bench_watchdog_feed();++tv4_bench_diag.watchdog_feeds;++tv4_bench_diag.heartbeat;
         }
+#ifdef TV4_BENCH_CAN_HEARTBEAT
+        if(can_ready && tv4_bench_diag.state==TV4_BENCH_RUNNING)
+            tv4_f407_can_poll(now);
+#endif
         __asm volatile("wfi");
     }
 }

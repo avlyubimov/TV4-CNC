@@ -122,8 +122,11 @@ docs/BOARD_ADAPTER.md, docs/RUNTIME_DIAGNOSTICS.md и docs/OTA_ARCHITECTURE.md.
   В rev12 есть worker Wi-Fi, поэтому это уже не только «дисплей и сенсор».
 - LVGL принадлежит app_main. I2C touch polling, сеть, NVS, microSD и будущий
   OTA выполняются вне LVGL callbacks, через ограниченные сообщения/snapshots.
-- Сохранять проверенную разводку RGB/GT911/CH422G. USB_SEL=0; не переключать
-  общий USB/CAN тракт автоматически. Не назначать SD/CAN пины по памяти.
+- Сохранять проверенную разводку RGB/GT911/CH422G и USB_SEL=0 в обычных профилях.
+  Только явный `TV4_CAN_HEARTBEAT=1` включает описанный в
+  [CAN heartbeat](../../docs/CAN_HEARTBEAT_BENCH.md) режим CAN. Он использует
+  отдельный UART1 и отражает только связь с F407, независимо от модели движения.
+  Не назначать SD/CAN пины по памяти.
 - Single framebuffer допускает tearing; двойной буфер/PSRAM/DMA менять
   только с измерениями, профилем памяти и откатом. Не снижать производительность
   ради удобства реализации без объяснения/согласования.

@@ -1,4 +1,12 @@
-# P1 — после traced signed INSTALL и normal restart
+# Следующие аппаратные этапы TV4-CNC
+
+## P3 — постоянный CAN heartbeat
+
+Физический обмен из RAM уже прошёл. Следующая приёмка — два постоянно
+работающих профиля: heartbeat F407, индикатор HMI, пропадание и восстановление
+связи. [Сборка и процедура](CAN_HEARTBEAT_BENCH.md). Приводы остаются
+отключёнными. Подключение CAN загрузчика и движение требуют отдельных этапов.
+
 
 ## Закрыто: configured post-INSTALL trace — PASS
 
@@ -22,7 +30,7 @@ logger для boot; final IRAM/DRAM/ROM markers прежние, строгий g
 ## Следующий измеримый результат P1
 
 Подготовить один сопоставимый конечный **uninstrumented post-INSTALL** пакет:
-прежний reviewed context, normal CHECK/INSTALL/операторский restart, полный UART
+утверждённый действующий context, normal CHECK/INSTALL/операторский restart, полный UART
 без промежуточного host reset, строгий watchdog/self-test, независимое чтение
 слота/metadata/всех16МиБ. Цель — отделить влияние instrumentation/timing/core
 placement от первоначального отказа. Сейчас причина не установлена; драйверы,
@@ -32,8 +40,8 @@ placement от первоначального отказа. Сейчас при�
 
 После этого продолжать independent RF/AP/power loss, production policy/budget/
 discovery и P2 release acceptance по фактическим результатам. Один traced PASS
-не завершает P1. Policy .4→.5 только до27 ноября2026 08:00 Asia/Almaty, автоматически
-не продлевать. Published assets/key/tag неизменяемы; новый release требует owner
+не завершает P1. Policy .4→.5 истекла 27 ноября 2026 в 08:00 Asia/Almaty. Для
+нового стенда нужно отдельное действующее окно. Published assets/key/tag неизменяемы; новый release требует owner
 review. Выполненное standing разрешение владельца учтено; аппаратный сеанс закрыт.
 F407ee7d179 не открывался; CAN/приводы/eFuse/option bytes не затрагивались.
 Для NEMA23 нужны точные модели и независимая E-stop цепь. Self-merge запрещён.

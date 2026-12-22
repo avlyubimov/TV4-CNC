@@ -1,4 +1,5 @@
 #include "model.h"
+#include "heartbeat.h"
 #include <string.h>
 void model_init(model_t *m) {
     memset(m, 0, sizeof(*m)); m->mode=SIMULATION;
@@ -69,7 +70,7 @@ void model_event(model_t *m, event_t e) {
 }
 void model_tick(model_t *m, uint32_t now) {
     m->clock_ms=now;
-    if(m->connected && (uint32_t)(now-m->heartbeat_ms)>=500) {
+    if(m->connected && (uint32_t)(now-m->heartbeat_ms)>=TV4_CAN_HEARTBEAT_TIMEOUT_MS) {
         model_event(m, EV_DISCONNECT);
         journal_push(&m->journal,now,J_TIMEOUT,m->fault);
     }
@@ -77,7 +78,7 @@ void model_tick(model_t *m, uint32_t now) {
 bool model_receive(model_t *m, const uint8_t *d, unsigned n, uint32_t now) {
     model_tick(m,now);
     /* Bench envelope, NOT allocated CAN identifiers. No command decoder. */
-    if(!m->connected || !d || n!=4 || d[0]!=1 || d[2]!=0 || d[3]!=0 ||
+    if(!m->connected || !tv4_can_heartbeat_valid(d,n) ||
        (m->heartbeat_seen && (uint8_t)(d[1]-m->sequence)!=1)) {
         m->rejected++; fault(m,F_PROTOCOL); return false;
     }

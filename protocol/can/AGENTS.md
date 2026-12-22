@@ -7,7 +7,9 @@ docs/OTA_ARCHITECTURE.md и docs/OPEN_QUESTIONS.md.
 - Текущий 4-байтный heartbeat v1 и 500 мс — инертный host/bench envelope;
   это не согласованная версия production protocol и не разрешение движения.
 - Реальные GPIO, arbitration ID, bitrate, termination, transceiver и USB/CAN
-  mux не выбирать без отдельного документированного решения владельца.
+  mux определяются для конкретного стенда. Параметры подключённой пары и
+  зарезервированный диагностический ID описаны в [CAN heartbeat](../../docs/CAN_HEARTBEAT_BENCH.md).
+  Этот ID не относится к будущим командам движения или CAN OTA.
 - Будущий протокол описывает capabilities/version negotiation, heartbeat,
   boot/session identity, machine state, coordinate frame/units, RPM/feed,
   fault codes, intent/ACK/reject, sequence, bounded timeouts и FW transport.

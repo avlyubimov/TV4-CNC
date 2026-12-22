@@ -192,6 +192,23 @@ jobs:
             grep -q "$expected" "build-motion-evidence/bench-gate-$mode.txt"
           done
           # No devices, firmware execution, emulation or binary publication.
+      - name: Build F407 CAN heartbeat image with the existing startup guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S firmware/stm32-motion -B build-f407-can -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/arm-none-eabi.cmake -DCMAKE_BUILD_TYPE=MinSizeRel \
+            -DTV4_MOTION_BOARD_IMAGE=ON -DTV4_MOTION_BOARD_PROFILE=stm32f407vg-hsi-can-heartbeat-v1
+          cmake --build build-f407-can
+          cp build-f407-can/image-check.json build-motion-evidence/bench-can-heartbeat.json
+          python3 - <<'PY_CAN'
+          import json
+          from pathlib import Path
+          check = json.loads(Path('build-motion-evidence/bench-can-heartbeat.json').read_text())
+          assert check['profile'] == 'stm32f407vg-hsi-can-heartbeat-v1'
+          assert check['can'] is True and check['motion_outputs'] is False
+          assert check['flash_writer'] is False and check['source_dirty'] is False
+          PY_CAN
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -200,6 +217,7 @@ jobs:
           path: |
             build-motion-evidence/bench-*.txt
             build-motion-evidence/bench-image.json
+            build-motion-evidence/bench-can-heartbeat.json
             build-motion-evidence/compiler.txt
             build-motion-evidence/stepdir-design.json
             build-motion-evidence/stepdir-scope.txt

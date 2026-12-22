@@ -76,6 +76,14 @@ docs/evidence/hardware/2026-11-22-f407-ee7d179-bench/README.md.
 - Startup не включает IRQ/FPU/HSE/PLL/VTOR/GPIO/CAN. HSI-only возможен позже
   после clock/reset/profile review; HSE unknown не оправдывает выдуманную частоту.
 
+## P3 — образ CAN heartbeat без движения
+
+Профиль `stm32f407vg-hsi-can-heartbeat-v1` переиспользует startup, HSI, IWDG,
+linker и проверки образа P0. Разрешённый периферийный код этого профиля
+ограничен GPIOB PB8/PB9 и CAN1. Период и формат диагностических кадров описаны
+в [CAN heartbeat](../../docs/CAN_HEARTBEAT_BENCH.md). В образе нет входного
+разбора команд CAN, Flash writer, STEP/DIR или ENABLE.
+
 ## P0 — один настоящий pinless образ
 
 - Явно `TV4_MOTION_BOARD_IMAGE=ON` и единственный профиль

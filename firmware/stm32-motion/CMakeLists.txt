@@ -3,16 +3,19 @@ project(tv4_motion_foundation C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
-option(TV4_MOTION_BOARD_IMAGE "Build the explicit pinless STM32F407VG bench image" OFF)
+option(TV4_MOTION_BOARD_IMAGE "Build an explicit STM32F407VG bench image" OFF)
 set(TV4_MOTION_BOARD_PROFILE "" CACHE STRING "Explicit reviewed board profile; no inferred default")
 option(TV4_MOTION_LINK_PROBE "Link a synthetic startup test (never board firmware)" OFF)
 option(TV4_MOTION_STEPDIR_DESIGN "Compile a pinless timer register plan; never board firmware" OFF)
 if(TV4_MOTION_STEPDIR_DESIGN AND (TV4_MOTION_BOARD_IMAGE OR TV4_MOTION_LINK_PROBE))
   message(FATAL_ERROR "STEP/DIR design cannot be combined with any real or synthetic image")
 endif()
+set(tv4_can_heartbeat OFF)
 if(TV4_MOTION_BOARD_IMAGE)
-  if(NOT TV4_MOTION_BOARD_PROFILE STREQUAL "stm32f407vg-hsi-no-motion-v1")
-    message(FATAL_ERROR "F407 board image blocked: select the explicit reviewed stm32f407vg-hsi-no-motion-v1 bench profile")
+  if(TV4_MOTION_BOARD_PROFILE STREQUAL "stm32f407vg-hsi-can-heartbeat-v1")
+    set(tv4_can_heartbeat ON)
+  elseif(NOT TV4_MOTION_BOARD_PROFILE STREQUAL "stm32f407vg-hsi-no-motion-v1")
+    message(FATAL_ERROR "F407 board image blocked: select a reviewed HSI bench profile")
   endif()
   if(TV4_MOTION_LINK_PROBE)
     message(FATAL_ERROR "F407 board image blocked: cannot combine real bench and synthetic probe")
@@ -66,6 +69,12 @@ if(NOT CMAKE_CROSSCOMPILING)
     -Wconversion -Wshadow -Wstrict-prototypes -UNDEBUG)
   add_test(NAME stm32_bench_hardware_model COMMAND stm32_bench_tests)
   set_tests_properties(stm32_bench_hardware_model PROPERTIES TIMEOUT 10)
+  add_executable(stm32_can_tests tests/can_heartbeat_tests.c board/stm32f407vg/can_heartbeat.c)
+  target_include_directories(stm32_can_tests PRIVATE board/stm32f407vg ../../protocol/can)
+  target_compile_definitions(stm32_can_tests PRIVATE TV4_BENCH_TEST_MMIO=1)
+  target_compile_options(stm32_can_tests PRIVATE -Wall -Wextra -Werror
+    -Wconversion -Wshadow -Wstrict-prototypes -UNDEBUG)
+  add_test(NAME stm32_can_heartbeat_mmio COMMAND stm32_can_tests)
   add_test(NAME stm32_bench_reference COMMAND ${Python3_EXECUTABLE}
     "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/check_stm32_bench.py" --references)
   set_tests_properties(stm32_bench_reference PROPERTIES TIMEOUT 10)
@@ -84,6 +93,13 @@ if(TV4_MOTION_BOARD_IMAGE)
   add_executable(tv4_stm32f407_bench "${tv4_bench}/startup.S" "${tv4_bench}/vectors.S"
     "${tv4_bench}/main.c" "${tv4_bench}/hardware.c" "${tv4_bench}/diagnostics.c" "${tv4_bench}/runtime.c"
     startup/memory_init.c)
+  set(tv4_image_check_flags)
+  if(tv4_can_heartbeat)
+    target_sources(tv4_stm32f407_bench PRIVATE "${tv4_bench}/can_heartbeat.c")
+    target_include_directories(tv4_stm32f407_bench PRIVATE "${tv4_bench_root}/protocol/can")
+    target_compile_definitions(tv4_stm32f407_bench PRIVATE TV4_BENCH_CAN_HEARTBEAT=1)
+    list(APPEND tv4_image_check_flags --can-heartbeat)
+  endif()
   add_dependencies(tv4_stm32f407_bench tv4_bench_identity)
   set_target_properties(tv4_stm32f407_bench PROPERTIES SUFFIX ".elf")
   target_include_directories(tv4_stm32f407_bench PRIVATE "${tv4_bench}" startup
@@ -108,15 +124,17 @@ if(TV4_MOTION_BOARD_IMAGE)
       "$<TARGET_FILE:tv4_stm32f407_bench>" --bin "${CMAKE_CURRENT_BINARY_DIR}/tv4_stm32f407_bench.bin"
       --map "${CMAKE_CURRENT_BINARY_DIR}/tv4_stm32f407_bench.map"
       --build "${CMAKE_CURRENT_BINARY_DIR}"
-      --output "${CMAKE_CURRENT_BINARY_DIR}/image-check.json"
+      --output "${CMAKE_CURRENT_BINARY_DIR}/image-check.json" ${tv4_image_check_flags}
     VERBATIM)
   file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/bench-inputs.txt"
     CONTENT "$<JOIN:$<TARGET_OBJECTS:tv4_stm32f407_bench>,\n>\n")
   enable_testing()
-  add_test(NAME stm32_bench_image_contract COMMAND ${Python3_EXECUTABLE}
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_image_tests.py"
-    --build "${CMAKE_CURRENT_BINARY_DIR}" --compiler "${CMAKE_C_COMPILER}")
-  set_tests_properties(stm32_bench_image_contract PROPERTIES TIMEOUT 60)
+  if(NOT tv4_can_heartbeat)
+    add_test(NAME stm32_bench_image_contract COMMAND ${Python3_EXECUTABLE}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_image_tests.py"
+      --build "${CMAKE_CURRENT_BINARY_DIR}" --compiler "${CMAKE_C_COMPILER}")
+    set_tests_properties(stm32_bench_image_contract PROPERTIES TIMEOUT 60)
+  endif()
 endif()
 if(TV4_MOTION_LINK_PROBE)
   if(NOT CMAKE_CROSSCOMPILING OR NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm")
