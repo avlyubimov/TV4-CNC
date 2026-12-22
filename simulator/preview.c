@@ -79,6 +79,68 @@ static void save_frame(const char *name) {
     }
     fclose(file);
 }
+static void journal_preview(lv_obj_t *root) {
+    press(root,S_LOG);
+    assert(dashboard_get_view()==VIEW_LOG);
+    assert(find_button(root,tr(NULL,S_JOURNAL_ALL)));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PREVIOUS)),LV_STATE_DISABLED));
+    press(root,S_NEXT);
+    assert(has_label(root,"Страница 2 из 4"));
+    press(root,S_JOURNAL_LINKS);
+    assert(has_label(root,tr(NULL,S_EMPTY)));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_NEXT)),LV_STATE_DISABLED));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_JOURNAL_LINKS)),LV_STATE_CHECKED));
+
+    model_t before=dashboard_snapshot();
+    dashboard_set_controller_link(false);
+    dashboard_set_wifi_link(false);
+    assert(dashboard_snapshot().journal.total==before.journal.total);
+    lv_tick_inc(50);
+    dashboard_set_controller_link(true);
+    dashboard_set_controller_link(true);
+    dashboard_set_wifi_link(true);
+    dashboard_update();
+    check_dashboard_layout(root);
+    model_t connected=dashboard_snapshot();
+    journal_entry_t latest;
+    assert(connected.journal.total==before.journal.total+2);
+    assert(journal_get(&connected.journal,0,&latest) && latest.kind==J_WIFI_UP && latest.ms==lv_tick_get());
+    assert(journal_get(&connected.journal,1,&latest) && latest.kind==J_CAN_UP);
+    assert(has_label(root,tr(NULL,S_J_CAN_UP)) && has_label(root,tr(NULL,S_J_WIFI_UP)));
+    assert(!has_label(root,tr(NULL,S_J_INCREMENT)));
+
+    lv_tick_inc(50);
+    dashboard_set_controller_link(false);
+    dashboard_set_wifi_link(false);
+    dashboard_update();
+    check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_J_CAN_LOST)) && has_label(root,tr(NULL,S_J_WIFI_LOST)));
+    save_frame("journal-links");
+    for(unsigned i=0;i<3;i++) {
+        dashboard_set_controller_link(true);
+        dashboard_set_wifi_link(true);
+        dashboard_set_controller_link(false);
+        dashboard_set_wifi_link(false);
+    }
+    dashboard_update();
+    assert(has_label(root,"Страница 1 из 2"));
+    press(root,S_NEXT);
+    assert(has_label(root,"Страница 2 из 2"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_NEXT)),LV_STATE_DISABLED));
+
+    /* Unrelated activity can evict every filtered entry from the shared ring. */
+    for(unsigned i=0;i<JOURNAL_CAPACITY;i++) {
+        assert(dashboard_post_event(EV_INC_10));
+        dashboard_update();
+    }
+    assert(has_label(root,"Страница 1 из 1") && has_label(root,tr(NULL,S_EMPTY)));
+    assert(!has_label(root,tr(NULL,S_J_CAN_LOST)));
+    model_t after=dashboard_snapshot();
+    assert(after.mode==before.mode && after.connected==before.connected);
+    assert(after.x_um==before.x_um && after.z_um==before.z_um && after.rpm==before.rpm);
+    press(root,S_JOURNAL_ALL);
+    assert(has_label(root,tr(NULL,S_J_INCREMENT)) && !has_label(root,tr(NULL,S_EMPTY)));
+}
 LV_FONT_DECLARE(tv4_ru_20);
 LV_FONT_DECLARE(tv4_ru_12);
 static void firmware_navigation(lv_obj_t *root,lv_obj_t *wifi_password) {
@@ -481,6 +543,7 @@ int main(int argc,char **argv) {
     save_frame("journal");
     for(int i=0;i<10;i++)press(root,S_NEXT); /* Clamps to oldest retained page. */
     for(int i=0;i<10;i++)press(root,S_PREVIOUS);
+    journal_preview(root);
     assert(!dashboard_set_view((dashboard_view_t)99));
     press(root,S_HOME); assert(dashboard_get_view()==VIEW_HOME);
     press(root,S_X_PLUS); assert(dashboard_snapshot().x_um==25440);

@@ -4,6 +4,8 @@ void dashboard_create(void);
 void dashboard_update(void);
 /* LVGL owner only. Physical CAN status is independent of the simulation model. */
 void dashboard_set_controller_link(bool online);
+/* Report only a successful Wi-Fi status snapshot from the owner task. */
+void dashboard_set_wifi_link(bool online);
 
 #include "model.h"
 /* Called only by LVGL owner; returns an independent copy. */
