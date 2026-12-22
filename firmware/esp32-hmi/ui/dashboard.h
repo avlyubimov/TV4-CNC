@@ -1,7 +1,10 @@
 #pragma once
 #include "lvgl.h"
+#include <stdint.h>
 void dashboard_create(void);
 void dashboard_update(void);
+/* LVGL owner only. Device uptime is monotonic and does not represent wall time. */
+void dashboard_set_device_uptime(uint64_t seconds);
 /* LVGL owner only. Physical CAN status is independent of the simulation model. */
 void dashboard_set_controller_link(bool online);
 
