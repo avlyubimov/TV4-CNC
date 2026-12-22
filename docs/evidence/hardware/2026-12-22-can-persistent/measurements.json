@@ -1,0 +1,113 @@
+{
+  "status": "PASS",
+  "source": "1760254e05eff3a4a52fa316232ae16e38c1b656",
+  "esp_sdk": "6.1.1",
+  "retained_esp_slot": "factory",
+  "retained_stm_profile": "stm32f407vg-hsi-can-heartbeat-v1",
+  "bench5_app_bytes_preserved_ota1": true,
+  "bench5_ota1_selected": false,
+  "current_ota_context_provisioned": false,
+  "source_baseline_ci_pass": true,
+  "elapsed_stand_seconds": 683.394,
+  "baseline_two_nvme_copies_per_board": true,
+  "final_two_nvme_copies_per_board": true,
+  "full_readback_esp_bytes": 16777216,
+  "full_readback_f407_bytes": 1048576,
+  "esp_app_sha256": "e17c838c32246f5a81f09e034d864e2d26e45dac2197bafec8c62df0b787f31b",
+  "f407_app_sha256": "21c56be2b4c3cd9c4cf36116e5a5447c1182f1e0b3283a9be78ef80ce17a0a50",
+  "heartbeat_events": [
+    {
+      "number": 1,
+      "lost_ms": 7014,
+      "up_ms": 8604,
+      "f407_boot_unchanged": true,
+      "ack_delta": 12
+    },
+    {
+      "number": 2,
+      "lost_ms": 10374,
+      "up_ms": 11954,
+      "f407_boot_unchanged": true,
+      "ack_delta": 12
+    },
+    {
+      "number": 3,
+      "lost_ms": 13624,
+      "up_ms": 15204,
+      "f407_boot_unchanged": true,
+      "ack_delta": 12
+    }
+  ],
+  "first_heartbeat_ms": 3504,
+  "esp_continuous_health": {
+    "samples": 26,
+    "uptime_ms": 131586,
+    "wifi_connected": true,
+    "maximum_touch_age_ms": 19,
+    "minimum_owner_stack": 10580,
+    "minimum_internal_free": 126191,
+    "minimum_psram_free": 5982312,
+    "watchdog_boot": false
+  },
+  "esp_final_boot_health": {
+    "samples": 4,
+    "uptime_ms": 21382,
+    "wifi_connected": true,
+    "maximum_touch_age_ms": 16,
+    "minimum_owner_stack": 10580,
+    "minimum_internal_free": 126159,
+    "minimum_psram_free": 5982344,
+    "watchdog_boot": false
+  },
+  "stm32_before_final_peer_reboot": [
+    {
+      "boot_count": 1,
+      "ticks_ms": 134859,
+      "watchdog_feeds": 1348,
+      "queued": 1348,
+      "acknowledged": 1269,
+      "failed": 79,
+      "esr": 201326592
+    },
+    {
+      "boot_count": 1,
+      "ticks_ms": 135955,
+      "watchdog_feeds": 1359,
+      "queued": 1359,
+      "acknowledged": 1280,
+      "failed": 79,
+      "esr": 201326592
+    }
+  ],
+  "stm32_after_final_peer_reboot": [
+    {
+      "boot_count": 1,
+      "ticks_ms": 558982,
+      "watchdog_feeds": 5589,
+      "queued": 5589,
+      "acknowledged": 1511,
+      "failed": 4078,
+      "esr": 402653184
+    },
+    {
+      "boot_count": 1,
+      "ticks_ms": 560079,
+      "watchdog_feeds": 5600,
+      "queued": 5600,
+      "acknowledged": 1522,
+      "failed": 4078,
+      "esr": 402653184
+    }
+  ],
+  "motor_driver_disconnected": true,
+  "loss_method": "1.8 seconds of F407 SWD halt with the debug IWDG freeze bit set",
+  "physical_cable_removed": false,
+  "power_loss_tested": false,
+  "terminal_resistance_measured": false,
+  "operator_panel_observed": true,
+  "operator_panel_observation": {
+    "corresponds_to": "active factory HMI 1760254 after three CAN pause/resume checks",
+    "can_badge_visible": true,
+    "controller_connected_label_visible": true
+  }
+}
