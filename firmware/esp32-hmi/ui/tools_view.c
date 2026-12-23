@@ -152,13 +152,15 @@ static bool execute(model_t *m,unsigned action) {
     }
     return true;
 }
-lv_obj_t *tools_view_create(lv_obj_t *parent, lv_event_cb_t open_threads, void *data) {
+lv_obj_t *tools_view_create(lv_obj_t *parent, lv_event_cb_t navigate, void *threads_view, void *parts_view) {
     initialized=modal=false;used=read_index=write_index=dropped=selected=0;revision=0;message=S_TOOL_SELECT_HINT;
     root=box(parent,89,56,705,347);lv_obj_set_style_text_font(root,&tv4_ru_12,0);
     content=lv_obj_create(root);lv_obj_remove_style_all(content);lv_obj_set_size(content,705,347);lv_obj_remove_flag(content,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_t *title=text(content,tr(0,S_TOOLS),14,10,505);lv_obj_set_style_text_font(title,&tv4_ru_20,0);
     lv_obj_t *threads=control(content,tr(0,S_THREADS),0,545,2,145,44);
-    lv_obj_add_event_cb(threads,open_threads,LV_EVENT_CLICKED,data);
+    lv_obj_add_event_cb(threads,navigate,LV_EVENT_CLICKED,threads_view);
+    lv_obj_t *parts=control(content,tr(0,S_PARTS),0,391,2,145,44);
+    lv_obj_add_event_cb(parts,navigate,LV_EVENT_CLICKED,parts_view);
     storage=STORAGE_RAM;
     storage_label=text(content,"",14,47,300);text(content,tr(0,S_TOOL_NOTE),330,47,360);
     for(unsigned i=0;i<TOOL_COUNT;i++) {

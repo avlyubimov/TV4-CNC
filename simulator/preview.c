@@ -314,6 +314,55 @@ static void thread_reference_preview(lv_obj_t *root) {
     assert(after.tools.revision==before.tools.revision && after.journal.count==before.journal.count);
 }
 
+static void part_catalog_preview_ui(lv_obj_t *root) {
+    press(root,S_TOOLS);
+    model_t before=dashboard_snapshot();
+    unsigned children=lv_obj_get_child_count(root);
+    press(root,S_PARTS);
+    assert(dashboard_get_view()==VIEW_PARTS && lv_obj_get_child_count(root)==children+1);
+    assert(has_label(root,tr(NULL,S_PART_CONE_REF)) && find_button(root,"1:20"));
+    assert(lv_obj_get_height(find_button(root,"1:20"))>=44);
+    press_text(root,"1:20");
+    assert(has_label(root,"d 20,000 · D 22,000 · L 40,000 мм"));
+    press_text(root,"60");
+    assert(has_label(root,"d 20,000 · D 23,000 · L 60,000 мм"));
+    assert(!find_button(root,tr(NULL,S_PART_END)));
+    save_frame("catalog-cone");
+
+    press(root,S_PART_SPHERES);
+    press_text(root,"12,5 мм");
+    assert(has_label(root,"D 12,500 мм · R 6,250 мм"));
+    assert(has_label(root,tr(NULL,S_PART_SPHERE_REF)));
+    save_frame("catalog-sphere");
+    press(root,S_NEXT);
+    assert(find_button(root,"31,5 мм") && !find_button(root,"12,5 мм"));
+
+    press(root,S_PART_BEARINGS);
+    press_text(root,"6202");
+    assert(has_label(root,"d 15,000 · D 35,000 · B 11,000 мм"));
+    press(root,S_PART_END);
+    assert(find_button(root,tr(NULL,S_PART_SECTION)));
+    save_frame("catalog-bearing");
+    press(root,S_PART_SECTION);
+    assert(find_button(root,tr(NULL,S_PART_END)));
+
+    press(root,S_PART_WASHERS);
+    press(root,S_NEXT);
+    assert(has_label(root,"d 10,500 · D 20,000 · h 2,000 мм"));
+    press(root,S_PART_END);
+    save_frame("catalog-washer");
+    press(root,S_THREADS_BACK);
+    assert(dashboard_get_view()==VIEW_TOOLS && lv_obj_get_child_count(root)==children);
+    press(root,S_PARTS);
+    assert(has_label(root,"d 10,500 · D 20,000 · h 2,000 мм"));
+    assert(find_button(root,tr(NULL,S_PART_SECTION)));
+    press(root,S_HOME);
+    assert(lv_obj_get_child_count(root)==children);
+    model_t after=dashboard_snapshot();
+    assert(after.x_um==before.x_um && after.z_um==before.z_um && after.mode==before.mode);
+    assert(after.tools.revision==before.tools.revision && after.journal.total==before.journal.total);
+}
+
 static void program_view_preview(lv_obj_t *root) {
     char directory[]="/tmp/tv4-program-preview.XXXXXX";
     assert(mkdtemp(directory));
@@ -577,7 +626,7 @@ static void firmware_navigation(lv_obj_t *root,lv_obj_t *wifi_password) {
     save_frame("firmware-info-fault");
     press(root,S_STOP);assert(dashboard_snapshot().mode==FAULT);
     press(root,S_FW_BACK);press(root,S_HOME);assert(dashboard_snapshot().mode==FAULT);
-    assert(!dashboard_set_view((dashboard_view_t)(VIEW_THREADS+1)));
+    assert(!dashboard_set_view(VIEW_COUNT));
     puts("Firmware UI PASS: local/simulator/unknown/31-byte/profile states, Wi-Fi editor cleanup, "
         "64 navigation cycles with identical host-pool free bytes, persistent STOP/fault/no motion");
 }
@@ -1011,6 +1060,7 @@ int main(int argc,char **argv) {
     dashboard_update();
     program_view_preview(root);
     thread_reference_preview(root);
+    part_catalog_preview_ui(root);
     ota_preview(root);
     assert(has_label(root,"--:--") && has_label(root,"36 °C") && has_label(root,"24.1 В"));
     dashboard_set_device_time(61,0);
