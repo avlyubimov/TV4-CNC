@@ -122,6 +122,16 @@ static void save_frame(const char *name) {
     }
     fclose(file);
 }
+
+static unsigned plot_pixels(void) {
+    lv_refr_now(lv_display_get_default());
+    unsigned blue=0;
+    for(unsigned y=161;y<303;y++) for(unsigned x=376;x<758;x++) {
+        uint32_t color=pixels[y*800+x];
+        if(((color>>16)&255)<120 && ((color>>8)&255)>150 && (color&255)>220) blue++;
+    }
+    return blue;
+}
 static void journal_preview(lv_obj_t *root) {
     press(root,S_LOG);
     assert(dashboard_get_view()==VIEW_LOG);
@@ -291,13 +301,14 @@ static void thread_reference_preview(lv_obj_t *root) {
 static void program_view_preview(lv_obj_t *root) {
     char directory[]="/tmp/tv4-program-preview.XXXXXX";
     assert(mkdtemp(directory));
-    char program[96],other[96],bad[96],folder[96],alias[96],wrapped[96];
+    char program[96],other[96],bad[96],folder[96],alias[96],wrapped[96],profile[96];
     snprintf(program,sizeof(program),"%s/PASS_01.NGC",directory);
     snprintf(other,sizeof(other),"%s/settings.txt",directory);
     snprintf(bad,sizeof(bad),"%s/BINARY.NC",directory);
     snprintf(folder,sizeof(folder),"%s/FOLDER.NC",directory);
     snprintf(alias,sizeof(alias),"%s/LINK.TAP",directory);
     snprintf(wrapped,sizeof(wrapped),"%s/WRAP.TAP",directory);
+    snprintf(profile,sizeof(profile),"%s/PART.NC",directory);
     FILE *file=fopen(program,"wb");assert(file);
     fputs("(PREVIEW)\r\nN10 G21\r\n",file);
     for(unsigned i=0;i<20;i++)fprintf(file,"N%u (LINE)\n",20+i);
@@ -307,6 +318,9 @@ static void program_view_preview(lv_obj_t *root) {
     file=fopen(wrapped,"wb");assert(file);
     for(unsigned i=0;i<PROGRAM_ROWS*(PROGRAM_COLUMNS-1);i++)assert(fputc('W',file)=='W');
     fputs("TAIL\r\nNEXT\rEND",file);
+    assert(fclose(file)==0);
+    file=fopen(profile,"wb");assert(file);
+    fputs("G21 G18 G90\nG0 X32 Z2\nG1 Z-25 F0.15\nG1 X25 Z-30\nG0 X33\nM30\n",file);
     assert(fclose(file)==0);
     assert(mkdir(folder,0700)==0 && symlink(program,alias)==0);
     program_request rejected={.kind=PROGRAM_PREVIEW,.name="../bad.nc"};
@@ -326,6 +340,27 @@ static void program_view_preview(lv_obj_t *root) {
     dashboard_update();check_dashboard_layout(root);
     assert(find_button(root,"PASS_01.NGC") && find_button(root,"BINARY.NC"));
     assert(!find_button(root,"settings.txt") && !find_button(root,"FOLDER.NC") && !find_button(root,"LINK.TAP"));
+    press_text(root,"PART.NC");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"G0 X32 Z2"));
+    press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Координаты программы X/Z · отрезков: 3"));
+    assert(has_label(root,tr(NULL,S_PROGRAM_PLOT_LEGEND)) && !has_label(root,"G0 X32 Z2"));
+    assert(plot_pixels()>200);
+    save_frame("program-xz-plot");
+    press(root,S_PROGRAM_BACK_TO_TEXT);
+    assert(has_label(root,"G0 X32 Z2"));
+    file=fopen(profile,"wb");assert(file);
+    fputs("G0 X32 Z2\nG1 Z-25\nG2 X15 Z-10 R5\n",file);
+    assert(fclose(file)==0);
+    press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)));
+    press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
+    press_text(root,"PART.NC");dashboard_update();check_dashboard_layout(root);
+    press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Команда вне набора · строка 3"));
+    assert(plot_pixels()==0);
+    press(root,S_PROGRAM_BACK_TO_TEXT);
+    assert(has_label(root,"G2 X15 Z-10 R5"));
     press_text(root,"PASS_01.NGC");
     dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"(PREVIEW)") && has_label(root,"N10 G21") && has_label(root,"N27 (LINE)"));
@@ -360,7 +395,8 @@ static void program_view_preview(lv_obj_t *root) {
     press_text(root,"PASS_01.NGC");
     dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)) && !find_button(root,"PASS_01.NGC"));
-    assert(unlink(other)==0 && unlink(alias)==0 && unlink(bad)==0 && unlink(wrapped)==0 && rmdir(folder)==0);
+    assert(unlink(other)==0 && unlink(alias)==0 && unlink(bad)==0 && unlink(wrapped)==0 &&
+           unlink(profile)==0 && rmdir(folder)==0);
     press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_NONE)));
     char extra[PROGRAM_LIST_CAPACITY+1][96];
