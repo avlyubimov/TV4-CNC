@@ -350,7 +350,7 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_PROGRAM_BACK_TO_TEXT);
     assert(has_label(root,"G0 X32 Z2"));
     file=fopen(profile,"wb");assert(file);
-    fputs("G0 X32 Z2\nG1 Z-25\nG2 X15 Z-10 R5\n",file);
+    fputs("G0 X32 Z2\nG1 Z-25\nG81 X15 Z-10 R5\n",file);
     assert(fclose(file)==0);
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)));
@@ -360,7 +360,15 @@ static void program_view_preview(lv_obj_t *root) {
     assert(has_label(root,"Команда вне набора · строка 3"));
     assert(plot_pixels()==0);
     press(root,S_PROGRAM_BACK_TO_TEXT);
-    assert(has_label(root,"G2 X15 Z-10 R5"));
+    assert(has_label(root,"G81 X15 Z-10 R5"));
+    file=fopen(profile,"wb");assert(file);
+    fputs("G18 G0 X0 Z10\nG3 X10 Z0 K-10 F0.15\nM30\n",file);
+    assert(fclose(file)==0);
+    press_text(root,"PART.NC");dashboard_update();check_dashboard_layout(root);
+    press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Координаты программы X/Z · отрезков: 6") && plot_pixels()>200);
+    save_frame("program-xz-arc");
+    press(root,S_PROGRAM_BACK_TO_TEXT);
     press_text(root,"PASS_01.NGC");
     dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"(PREVIEW)") && has_label(root,"N10 G21") && has_label(root,"N27 (LINE)"));
