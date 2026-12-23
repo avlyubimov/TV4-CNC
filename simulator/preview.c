@@ -258,8 +258,7 @@ static void thread_reference_preview(lv_obj_t *root) {
     uint32_t children=lv_obj_get_child_count(root);
     press(root,S_THREADS);
     assert(dashboard_get_view()==VIEW_THREADS && lv_obj_get_child_count(root)==children+1);
-    assert(has_label(root,"M3") && has_label(root,"0,35"));
-    assert(has_label(root,"M8") && has_label(root,"1 / 0,75") && has_label(root,"Страница 1 из 3"));
+    assert(has_label(root,"M3") && has_label(root,"0,350") && has_label(root,"1 / 5"));
     const string_id controls[]={S_THREADS_METRIC,S_THREADS_UN,S_THREADS_PIPE,S_PREVIOUS,S_NEXT,S_THREADS_BACK};
     for(unsigned i=0;i<sizeof(controls)/sizeof(*controls);i++) {
         lv_obj_t *button=find_button(root,tr(NULL,controls[i]));
@@ -267,30 +266,37 @@ static void thread_reference_preview(lv_obj_t *root) {
     }
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PREVIOUS)),LV_STATE_DISABLED));
     assert(find_button(root,tr(NULL,S_STOP)));
-    save_frame("threads-reference");
 
     press(root,S_NEXT);
-    assert(has_label(root,"M16") && has_label(root,"M33") && !has_label(root,"M8"));
+    assert(has_label(root,"M8") && has_label(root,"M10") && !has_label(root,"M3"));
+    press_text(root,"M10");
+    press_text(root,"1,250");
+    press_text(root,"5");
+    assert(has_label(root,"6,250") && has_label(root,"2 / 5"));
+    assert(lv_obj_get_height(find_button(root,"M10"))>=44);
+    assert(lv_obj_has_state(find_button(root,"1,250"),LV_STATE_CHECKED));
+    save_frame("threads-reference");
     press(root,S_NEXT);
-    assert(has_label(root,"M36") && !has_label(root,"M16"));
+    press(root,S_NEXT);
+    press(root,S_NEXT);
+    assert(has_label(root,"M36") && has_label(root,"5 / 5") && !has_label(root,"M10"));
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_NEXT)),LV_STATE_DISABLED));
-    press(root,S_PREVIOUS);
-    assert(has_label(root,"M16"));
 
     press(root,S_THREADS_UN);
-    assert(has_label(root,tr(NULL,S_THREADS_UNC)) && has_label(root,tr(NULL,S_THREADS_UNF)));
-    assert(has_label(root,"1/4") && has_label(root,"20") && has_label(root,"28"));
-    press(root,S_NEXT);
-    assert(has_label(root,"7/8") && has_label(root,"Страница 2 из 2"));
+    assert(find_button(root,"UNC · 20 TPI") && find_button(root,"UNF · 28 TPI"));
+    press_text(root,"UNF · 28 TPI");
+    press_text(root,"10");
+    assert(has_label(root,"1/4") && has_label(root,"0,907") && has_label(root,"9,071"));
 
     press(root,S_THREADS_PIPE);
-    assert(has_label(root,"G 1/8") && has_label(root,"0,907") && has_label(root,"1,814"));
-    press(root,S_NEXT);
-    assert(has_label(root,"G 2") && has_label(root,"2,309") && !has_label(root,"G 1/8"));
+    assert(has_label(root,"G 1/8") && has_label(root,"0,907"));
+    press_text(root,"G 1/4");
+    assert(has_label(root,"Ниток/дюйм · 19") && has_label(root,"1,337") && has_label(root,"13,368"));
+    assert(!find_button(root,"UNF · 28 TPI"));
     press(root,S_THREADS_BACK);
     assert(dashboard_get_view()==VIEW_TOOLS && lv_obj_get_child_count(root)==children);
     press(root,S_THREADS);
-    assert(has_label(root,"G 2"));
+    assert(has_label(root,"13,368") && lv_obj_has_state(find_button(root,"10"),LV_STATE_CHECKED));
     press(root,S_HOME);
     assert(lv_obj_get_child_count(root)==children);
     model_t after=dashboard_snapshot();
