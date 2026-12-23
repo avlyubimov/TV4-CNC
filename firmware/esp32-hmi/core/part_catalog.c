@@ -5,11 +5,11 @@
 typedef struct {
     const char *designation;
     part_dimensions dimensions;
-    unsigned taper_denominator;
+    unsigned taper_millionths;
 } part_entry;
 
 static const part_entry cones[]={
-    {"1:5", {0}, 5}, {"1:10", {0}, 10}, {"1:20", {0}, 20}, {"1:50", {0}, 50},
+    {"1:5", {0}, 200000}, {"1:10", {0}, 100000}, {"1:20", {0}, 50000}, {"1:50", {0}, 20000},
 };
 static const part_entry spheres[]={
     {"6,3 мм", {6300,0,6300}, 0}, {"8 мм", {8000,0,8000}, 0},
@@ -28,6 +28,14 @@ static const part_entry washers[]={
     {"M10", {20000,10500,2000}, 0}, {"M12", {24000,13000,2500}, 0},
     {"M16", {30000,17000,3000}, 0}, {"M20", {37000,21000,3000}, 0},
 };
+/* Gauge diameter and change in diameter per unit length, DIN 228 / ISO 296.
+ * The preview uses a selected segment extending from this gauge plane. */
+static const part_entry morse[]={
+    {"MT0", {9045,0,0}, 52050}, {"MT1", {12065,0,0}, 49880},
+    {"MT2", {17780,0,0}, 49950}, {"MT3", {23825,0,0}, 50200},
+    {"MT4", {31267,0,0}, 51940}, {"MT5", {44399,0,0}, 52630},
+    {"MT6", {63348,0,0}, 52140},
+};
 static const struct {
     const part_entry *entries;
     size_t count;
@@ -36,6 +44,7 @@ static const struct {
     [PART_SPHERE]={spheres,sizeof(spheres)/sizeof(*spheres)},
     [PART_BEARING]={bearings,sizeof(bearings)/sizeof(*bearings)},
     [PART_WASHER]={washers,sizeof(washers)/sizeof(*washers)},
+    [PART_MORSE]={morse,sizeof(morse)/sizeof(*morse)},
 };
 
 size_t part_catalog_count(part_group group) {
@@ -92,12 +101,20 @@ bool part_catalog_preview(part_group group,size_t index,uint32_t cone_small_um,u
     if(index>=part_catalog_count(group))return false;
 
     const part_entry *entry=&catalog[group].entries[index];
-    if(group==PART_CONE) {
-        unsigned denominator=entry->taper_denominator;
-        uint64_t outside=(uint64_t)cone_small_um+((uint64_t)cone_length_um+denominator/2)/denominator;
-        if(!cone_small_um || !cone_length_um || outside>INT32_MAX || cone_length_um>INT32_MAX)return false;
-        *dimensions=(part_dimensions){.outside_um=(uint32_t)outside,
-            .inside_um=cone_small_um,.length_um=cone_length_um};
+    if(group==PART_CONE || group==PART_MORSE) {
+        enum { TAPER_SCALE=1000000 };
+        uint64_t change=((uint64_t)cone_length_um*entry->taper_millionths+TAPER_SCALE/2)/TAPER_SCALE;
+        if(!cone_length_um || cone_length_um>INT32_MAX)return false;
+        if(group==PART_MORSE) {
+            if(change>=entry->dimensions.outside_um)return false;
+            *dimensions=(part_dimensions){.outside_um=entry->dimensions.outside_um,
+                .inside_um=entry->dimensions.outside_um-(uint32_t)change,.length_um=cone_length_um};
+        } else {
+            uint64_t outside=(uint64_t)cone_small_um+change;
+            if(!cone_small_um || outside>INT32_MAX)return false;
+            *dimensions=(part_dimensions){.outside_um=(uint32_t)outside,
+                .inside_um=cone_small_um,.length_um=cone_length_um};
+        }
         cone_outline(outline,*dimensions);
     } else {
         *dimensions=entry->dimensions;
