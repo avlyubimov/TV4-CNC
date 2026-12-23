@@ -291,18 +291,23 @@ static void thread_reference_preview(lv_obj_t *root) {
 static void program_view_preview(lv_obj_t *root) {
     char directory[]="/tmp/tv4-program-preview.XXXXXX";
     assert(mkdtemp(directory));
-    char program[96],other[96],bad[96],folder[96],alias[96];
+    char program[96],other[96],bad[96],folder[96],alias[96],wrapped[96];
     snprintf(program,sizeof(program),"%s/PASS_01.NGC",directory);
     snprintf(other,sizeof(other),"%s/settings.txt",directory);
     snprintf(bad,sizeof(bad),"%s/BINARY.NC",directory);
     snprintf(folder,sizeof(folder),"%s/FOLDER.NC",directory);
     snprintf(alias,sizeof(alias),"%s/LINK.TAP",directory);
+    snprintf(wrapped,sizeof(wrapped),"%s/WRAP.TAP",directory);
     FILE *file=fopen(program,"wb");assert(file);
     fputs("(PREVIEW)\r\nN10 G21\r\n",file);
     for(unsigned i=0;i<20;i++)fprintf(file,"N%u (LINE)\n",20+i);
     assert(fclose(file)==0);
     file=fopen(other,"wb");assert(file && fclose(file)==0);
     file=fopen(bad,"wb");assert(file && fputc(0,file)==0 && fclose(file)==0);
+    file=fopen(wrapped,"wb");assert(file);
+    for(unsigned i=0;i<PROGRAM_ROWS*(PROGRAM_COLUMNS-1);i++)assert(fputc('W',file)=='W');
+    fputs("TAIL\r\nNEXT\rEND",file);
+    assert(fclose(file)==0);
     assert(mkdir(folder,0700)==0 && symlink(program,alias)==0);
     program_request rejected={.kind=PROGRAM_PREVIEW,.name="../bad.nc"};
     program_result report;
@@ -323,9 +328,31 @@ static void program_view_preview(lv_obj_t *root) {
     assert(!find_button(root,"settings.txt") && !find_button(root,"FOLDER.NC") && !find_button(root,"LINK.TAP"));
     press_text(root,"PASS_01.NGC");
     dashboard_update();check_dashboard_layout(root);
-    assert(has_label(root," 1  (PREVIEW)") && has_label(root," 2  N10 G21"));
-    assert(has_label(root,tr(NULL,S_PROGRAM_MORE)));
+    assert(has_label(root,"(PREVIEW)") && has_label(root,"N10 G21") && has_label(root,"N27 (LINE)"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_TEXT_BACK)),LV_STATE_DISABLED));
     save_frame("program-preview");
+    press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"11") && has_label(root,"N28 (LINE)") && !has_label(root,"(PREVIEW)"));
+    press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"22") && has_label(root,"N39 (LINE)"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_TEXT_NEXT)),LV_STATE_DISABLED));
+    press(root,S_PROGRAM_TEXT_BACK);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"N28 (LINE)"));
+    press(root,S_PROGRAM_TEXT_FIRST);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"(PREVIEW)"));
+
+    file=fopen(program,"ab");assert(file && fputs("N40\n",file)>=0 && fclose(file)==0);
+    press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)) && !has_label(root,"(PREVIEW)"));
+    press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
+    press_text(root,"WRAP.TAP");dashboard_update();check_dashboard_layout(root);
+    char continued[PROGRAM_COLUMNS];
+    memset(continued,'W',sizeof(continued)-1);continued[sizeof(continued)-1]='\0';
+    assert(has_label(root,continued) && !has_label(root,"TAIL"));
+    press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"TAIL") && has_label(root,"NEXT") && has_label(root,"END"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_TEXT_NEXT)),LV_STATE_DISABLED));
+    save_frame("program-preview-page-two");
     press_text(root,"BINARY.NC");
     dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_TEXT_INVALID)));
@@ -333,17 +360,33 @@ static void program_view_preview(lv_obj_t *root) {
     press_text(root,"PASS_01.NGC");
     dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)) && !find_button(root,"PASS_01.NGC"));
-    assert(unlink(other)==0 && unlink(alias)==0 && unlink(bad)==0 && rmdir(folder)==0);
+    assert(unlink(other)==0 && unlink(alias)==0 && unlink(bad)==0 && unlink(wrapped)==0 && rmdir(folder)==0);
     press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_NONE)));
     char extra[PROGRAM_LIST_CAPACITY+1][96];
-    for(unsigned i=0;i<=PROGRAM_LIST_CAPACITY;i++) {
-        snprintf(extra[i],sizeof(extra[i]),"%s/FILE_%u_LONG_PROGRAM_NAME.NC",directory,i);
+    for(unsigned i=PROGRAM_LIST_CAPACITY+1;i-- > 0;) {
+        snprintf(extra[i],sizeof(extra[i]),"%s/FILE_%u.NC",directory,i);
         file=fopen(extra[i],"wb");assert(file && fclose(file)==0);
     }
     press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
-    assert(has_label(root,tr(NULL,S_PROGRAM_LIMIT)));
+    assert(find_button(root,"FILE_0.NC") && find_button(root,"FILE_3.NC") && !find_button(root,"FILE_4.NC"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_FILES_BACK)),LV_STATE_DISABLED));
+    press(root,S_PROGRAM_FILES_NEXT);dashboard_update();check_dashboard_layout(root);
+    assert(find_button(root,"FILE_4.NC") && !find_button(root,"FILE_0.NC"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_FILES_NEXT)),LV_STATE_DISABLED));
+    press(root,S_PROGRAM_FILES_BACK);dashboard_update();check_dashboard_layout(root);
+    assert(find_button(root,"FILE_0.NC") && find_button(root,"FILE_3.NC"));
     for(unsigned i=0;i<=PROGRAM_LIST_CAPACITY;i++)assert(unlink(extra[i])==0);
+    for(unsigned i=0;i<257;i++) {
+        char ignored[96];snprintf(ignored,sizeof(ignored),"%s/%03u.txt",directory,i);
+        file=fopen(ignored,"wb");assert(file && fclose(file)==0);
+    }
+    press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_LIMIT)));
+    for(unsigned i=0;i<257;i++) {
+        char ignored[96];snprintf(ignored,sizeof(ignored),"%s/%03u.txt",directory,i);
+        assert(unlink(ignored)==0);
+    }
     assert(rmdir(directory)==0);
     press(root,S_PROGRAM_SCAN);
     dashboard_update();check_dashboard_layout(root);
