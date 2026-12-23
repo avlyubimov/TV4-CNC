@@ -1,5 +1,6 @@
 include(${CMAKE_CURRENT_LIST_DIR}/../../../third_party/cjson/check.cmake)
-set(platform_sources "../ota/memory_diagnostics.c" "../ota/dma_diagnostics.c" "../ui/lvgl_psram.c")
+set(platform_sources "../ota/memory_diagnostics.c" "../ota/dma_diagnostics.c" "../ui/lvgl_psram.c"
+    "../core/panel_time.c" "../network/panel_clock.c")
 if(CONFIG_TV4_OTA_RESTART_BENCH OR CONFIG_TV4_OTA_RESTART_TRACE)
     if(NOT CONFIG_TV4_OTA_ENABLED OR NOT CONFIG_TV4_OTA_MEMORY_DIAGNOSTICS OR
        CONFIG_TV4_OTA_WORKER_STACK_BENCH OR CONFIG_TV4_OTA_WORKER_TLS_BENCH OR CONFIG_TV4_OTA_SIGNED_CHECK_BENCH)

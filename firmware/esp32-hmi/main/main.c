@@ -4,6 +4,7 @@
 #include "tools_view.h"
 #include "boot_view.h"
 #include "wifi_service.h"
+#include "panel_clock.h"
 #include "export.h"
 #include "service.h"
 #include "memory_diagnostics.h"
@@ -121,7 +122,7 @@ void app_main(void) {
     boot_view_stage(BOOT_NETWORK);lv_refr_now(display);
     boot_view_stage(BOOT_INTERFACE);lv_refr_now(display);
     dashboard_create();
-    dashboard_set_device_uptime((uint64_t)(esp_timer_get_time()/1000000));
+    dashboard_set_device_time((uint64_t)(esp_timer_get_time()/1000000),0);
     /* Local running-build metadata, sampled once by LVGL owner at startup.
      * No network, partition scan, verifier or OTA worker is invoked. */
     firmware_info_t info;firmware_info_reset(&info);
@@ -210,7 +211,10 @@ void app_main(void) {
         diagnostics_work(diagnostics,work_us>UINT32_MAX?UINT32_MAX:(uint32_t)work_us);
         uint32_t report_now=tick_ms();
         if((uint32_t)(report_now-last_resources)>=1000) {
-            dashboard_set_device_uptime((uint64_t)(esp_timer_get_time()/1000000));
+#if CONFIG_TV4_BOARD_REV12
+            if(wifi_service_online()) panel_clock_request();
+#endif
+            dashboard_set_device_time((uint64_t)(esp_timer_get_time()/1000000),panel_clock_read());
             diag_record_t *r=&diagnostics->record;
             r->resources_valid=true;r->display_errors=display_errors;
 #if CONFIG_TV4_OTA_ENABLED
