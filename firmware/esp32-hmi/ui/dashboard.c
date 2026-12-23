@@ -16,7 +16,8 @@ LV_FONT_DECLARE(tv4_ru_20);
 LV_FONT_DECLARE(tv4_digits_32);
 static model_t model, rendered;
 static diagnostics_t diagnostics;
-static lv_obj_t *panel_clock,*clock_caption,*temperature,*voltage;
+static bool device_panel;
+static lv_obj_t *panel_clock,*clock_caption;
 static uint64_t displayed_time_minutes;
 static bool displayed_wall_clock;
 diagnostics_t *dashboard_diagnostics(void) { return &diagnostics; }
@@ -81,7 +82,7 @@ static event_t zero_action;
 static lv_obj_t *status, *x_value, *z_value;
 static lv_obj_t *can_badge, *controller_link;
 static bool controller_online, wifi_online;
-static lv_obj_t *increments[4], *rpm_value, *speed_value, *feed_rev_value;
+static lv_obj_t *increments[4], *rpm_value, *speed_value, *manual_rate_value;
 LV_FONT_DECLARE(tv4_ru_14);
 LV_FONT_DECLARE(tv4_ru_12);
 LV_FONT_DECLARE(tv4_button_12);
@@ -893,7 +894,9 @@ static void create_readouts(lv_obj_t *root) {
 
     for(unsigned i=0;i<2;i++) {
         lv_obj_t *card=panel(root,89+(int)i*212,3,206,48,0x142633);
-        lv_obj_t *axis=label(card,tr(NULL,i?S_Z:S_X),10,3,18);
+        const char *name=tr(NULL,i?S_Z:S_X);
+        lv_obj_t *axis=label(card,name,10,3,125);
+        if(device_panel)lv_label_set_text_fmt(axis,"%s · %s",name,tr(NULL,S_LOCAL_READOUT));
         lv_obj_set_style_text_color(axis,lv_color_hex(0x72c9ff),0);
         muted(label(card,"мм",168,3,26));
         lv_obj_t *value=label(card,"",5,19,196);
@@ -907,8 +910,9 @@ static void create_readouts(lv_obj_t *root) {
         lv_obj_t *caption=label(card,"",7,3,82);
         lv_label_set_text_fmt(caption,"%c · %s",i?'F':'S',tr(NULL,units[i]));
         muted(caption);
-        lv_obj_t *value=label(card,"",7,19,81);
+        lv_obj_t *value=label(card,device_panel?tr(NULL,S_TELEMETRY_UNAVAILABLE):"",7,19,81);
         lv_obj_set_style_text_font(value,&tv4_ru_20,0);
+        if(device_panel)muted(value);
         if(i) speed_value=value; else rpm_value=value;
     }
     lv_obj_t *wifi=button(root,S_BOOT_STEP_NETWORK,-1,709,3,85,48,false);
@@ -921,7 +925,7 @@ static void create_readouts(lv_obj_t *root) {
 
 static void create_manual_controls(lv_obj_t *root) {
     lv_obj_t *jog=panel(root,89,56,395,237,0x172631);
-    lv_obj_t *heading=label(jog,tr(NULL,S_JOG),14,12,365);
+    lv_obj_t *heading=label(jog,tr(NULL,device_panel?S_LOCAL_JOG:S_JOG),14,12,365);
     lv_obj_set_style_text_font(heading,&tv4_ru_20,0);
     const string_id directions[]={S_X_MINUS,S_X_PLUS,S_Z_MINUS,S_Z_PLUS};
     const event_t moves[]={EV_X_MINUS,EV_STEP,EV_Z_MINUS,EV_Z_PLUS};
@@ -968,10 +972,10 @@ static void create_manual_controls(lv_obj_t *root) {
     lv_obj_set_style_bg_color(override_slider,lv_color_hex(0x009dff),LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(override_slider,lv_color_hex(0x49b8ff),LV_PART_KNOB);
     lv_obj_set_style_pad_all(override_slider,5,LV_PART_KNOB);
-    feed_rev_value=label(rates,"",14,64,69);
-    lv_obj_set_style_text_font(feed_rev_value,&tv4_ru_14,0);
-    muted(label(rates,tr(NULL,S_MM_REV),91,66,68));
-    muted(label(rates,tr(NULL,S_SPINDLE_SET),14,94,146));
+    manual_rate_value=label(rates,"",14,64,69);
+    lv_obj_set_style_text_font(manual_rate_value,&tv4_ru_14,0);
+    if(!device_panel)muted(label(rates,tr(NULL,S_MM_REV),91,66,68));
+    muted(label(rates,tr(NULL,device_panel?S_LOCAL_SPINDLE_SET:S_SPINDLE_SET),14,94,156));
     lv_obj_t *minus=button(rates,S_X_MINUS,EV_RPM_MINUS,178,65,51,47,false);
     lv_obj_t *plus=button(rates,S_X_PLUS,EV_RPM_PLUS,236,65,51,47,false);
     lv_label_set_text(lv_obj_get_child(minus,0),"−");
@@ -990,7 +994,13 @@ static void create_manual_controls(lv_obj_t *root) {
     button(tool,S_RESET,EV_ACK,180,10,107,47,false);
 }
 
-void dashboard_create(void) {
+static void clear_device_readouts(void) {
+    model.x_um=model.z_um=0;
+    model.rpm=model.feed=0;
+}
+
+void dashboard_create(dashboard_source source) {
+    device_panel=source==DASHBOARD_DEVICE;
     threads_panel=NULL;threads_group=threads_page=0;threads_dirty=false;
     settings_panel=NULL;firmware_view=(firmware_view_t){0};firmware_info_reset(&firmware_info);
     program_panel=NULL;program_intent=-1;program_busy=program_available=false;program_count=0;
@@ -1002,8 +1012,12 @@ void dashboard_create(void) {
     diagnostics_init(&diagnostics,lv_tick_get());
     wifi_online=false;log_links_only=false;log_pages=1;
     model_init(&model); read_pos=write_pos=used=0; pending_fault=EV_STEP; dropped_events=0; view_valid=false; view=VIEW_HOME; view_requested=false; home_count=log_page=0; metrics_valid=false; metrics_revision=rendered_metrics=0;
-    /* Reference-matching deterministic demo readings, never live machine data. */
-    model.x_um=25430; model.z_um=-142850; model.step_um=10; model.rpm=1250; model.feed=180;
+    model.step_um=10;
+    if(device_panel)clear_device_readouts();
+    else {
+        /* Reference values used in the host visual preview. */
+        model.x_um=25430; model.z_um=-142850; model.rpm=1250; model.feed=180;
+    }
     lv_obj_t *s=lv_screen_active(); lv_obj_remove_style_all(s);
     lv_obj_set_style_bg_opa(s,LV_OPA_COVER,0);
     lv_obj_set_style_bg_color(s,lv_color_hex(0x03080c),0);
@@ -1043,11 +1057,13 @@ void dashboard_create(void) {
     can_badge=label(s,"CAN",132,434,36);muted(can_badge);
     controller_online=false;line(s,174,420,1,29);
     muted(label(s,tr(NULL,S_TEMPERATURE),189,417,110));
-    temperature=label(s,"36 °C",189,434,105);
+    lv_obj_t *temperature=label(s,device_panel?tr(NULL,S_TELEMETRY_UNAVAILABLE):"36 °C",189,434,105);
+    if(device_panel)muted(temperature);
     lv_obj_set_style_text_font(temperature,&tv4_ru_14,0);
     line(s,312,420,1,29);
     muted(label(s,tr(NULL,S_VOLTAGE),326,417,104));
-    voltage=label(s,"24.1 В",326,434,102);
+    lv_obj_t *voltage=label(s,device_panel?tr(NULL,S_TELEMETRY_UNAVAILABLE):"24.1 В",326,434,102);
+    if(device_panel)muted(voltage);
     lv_obj_set_style_text_font(voltage,&tv4_ru_14,0);
     line(s,432,420,1,29);
     displayed_time_minutes=UINT64_MAX;
@@ -1077,12 +1093,6 @@ void dashboard_set_device_time(uint64_t uptime_seconds,uint64_t utc_seconds)
     uint64_t minutes=(wall_clock ? utc_seconds : uptime_seconds)/60;
     if(displayed_time_minutes==minutes && displayed_wall_clock==wall_clock)
         return;
-    if(displayed_time_minutes==UINT64_MAX) {
-        lv_label_set_text_static(temperature,tr(NULL,S_TELEMETRY_UNAVAILABLE));
-        lv_label_set_text_static(voltage,tr(NULL,S_TELEMETRY_UNAVAILABLE));
-        muted(temperature);
-        muted(voltage);
-    }
     displayed_time_minutes=minutes;
     displayed_wall_clock=wall_clock;
     if(wall_clock) {
@@ -1143,7 +1153,11 @@ void dashboard_update(void) {
     while(used) {
         touch_latency_ms=lv_tick_elaps(event_ms[read_pos]);
         diagnostics_event(&diagnostics,touch_latency_ms);
-        model_event(&model,queue[read_pos]); read_pos=(read_pos+1)%8; used--;
+        event_t event=queue[read_pos];
+        bool restart_local=device_panel && event==EV_NEW_SIM && model.mode!=SIMULATION;
+        model_event(&model,event);
+        if(restart_local && model.mode==SIMULATION)clear_device_readouts();
+        read_pos=(read_pos+1)%8; used--;
     }
     model.rejected+=dropped_events; dropped_events=0;
     if(pending_fault!=EV_STEP) { model_event(&model,pending_fault); pending_fault=EV_STEP; }
@@ -1203,10 +1217,13 @@ void dashboard_update(void) {
     long x=model_display_x(&model), z=model_display_z(&model);
     lv_label_set_text_fmt(x_value,"%s%03ld.%03ld", x<0?"-":"+", (x<0?-x:x)/1000, (x<0?-x:x)%1000);
     lv_label_set_text_fmt(z_value,"%s%03ld.%03ld", z<0?"-":"+", (z<0?-z:z)/1000, (z<0?-z:z)%1000);
-    lv_label_set_text_fmt(rpm_value,"%u",model.rpm);
-    lv_label_set_text_fmt(speed_value,"%u",model.feed);
-    unsigned feed_per_rev=model.rpm?(unsigned)model.feed*1000u/model.rpm:0;
-    lv_label_set_text_fmt(feed_rev_value,"%u.%03u",feed_per_rev/1000,feed_per_rev%1000);
+    if(device_panel)lv_label_set_text_fmt(manual_rate_value,"%u",model.rpm);
+    else {
+        lv_label_set_text_fmt(rpm_value,"%u",model.rpm);
+        lv_label_set_text_fmt(speed_value,"%u",model.feed);
+        unsigned feed_per_rev=model.rpm?(unsigned)model.feed*1000u/model.rpm:0;
+        lv_label_set_text_fmt(manual_rate_value,"%u.%03u",feed_per_rev/1000,feed_per_rev%1000);
+    }
     lv_label_set_text_fmt(override_value,"%u%%",model.feed_override);
     lv_slider_set_value(override_slider,model.feed_override,LV_ANIM_OFF);
     if(model.mode==SIMULATION && !model.connected) lv_obj_remove_state(override_slider,LV_STATE_DISABLED);

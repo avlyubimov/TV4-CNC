@@ -121,7 +121,7 @@ void app_main(void) {
     MEMORY_PHASE(TV4_MEM_TOUCH_READY);
     boot_view_stage(BOOT_NETWORK);lv_refr_now(display);
     boot_view_stage(BOOT_INTERFACE);lv_refr_now(display);
-    dashboard_create();
+    dashboard_create(DASHBOARD_DEVICE);
     dashboard_set_device_time((uint64_t)(esp_timer_get_time()/1000000),0);
     /* Local running-build metadata, sampled once by LVGL owner at startup.
      * No network, partition scan, verifier or OTA worker is invoked. */
