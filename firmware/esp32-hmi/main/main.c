@@ -212,7 +212,7 @@ void app_main(void) {
         uint32_t report_now=tick_ms();
         if((uint32_t)(report_now-last_resources)>=1000) {
 #if CONFIG_TV4_BOARD_REV12
-            if(wifi_service_online()) panel_clock_request();
+            panel_clock_tick(wifi_service_online());
 #endif
             dashboard_set_device_time((uint64_t)(esp_timer_get_time()/1000000),panel_clock_read());
             diag_record_t *r=&diagnostics->record;

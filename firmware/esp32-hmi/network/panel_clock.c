@@ -9,18 +9,17 @@
 #include "freertos/FreeRTOS.h"
 #include "lwip/dns.h"
 #include "lwip/tcpip.h"
-#include "lwip/timeouts.h"
 #include "lwip/udp.h"
 #include <stdbool.h>
 #include <string.h>
 
-enum { NTP_PORT = 123, REPLY_TIMEOUT_MS = 3000, DNS_DEADLINE_SECONDS = 8,
+enum { NTP_PORT = 123, REPLY_TIMEOUT_SECONDS = 3, DNS_DEADLINE_SECONDS = 8,
        RETRY_SECONDS = 70, REFRESH_SECONDS = 3600 };
 static const char time_server[] = "time.cloudflare.com";
 static portMUX_TYPE clock_lock = portMUX_INITIALIZER_UNLOCKED;
 static panel_time_sample_t last_sample;
-static uint64_t next_query;
-static bool query_in_flight;
+static uint64_t next_query, reply_deadline;
+static bool query_in_flight, timeout_queued;
 /* These fields belong exclusively to the lwIP core. */
 static struct udp_pcb *client;
 static uint64_t dns_deadline;
@@ -35,15 +34,28 @@ static void finish(uint64_t utc) {
     taskENTER_CRITICAL(&clock_lock);
     if (utc) last_sample = (panel_time_sample_t){.utc_seconds = utc, .uptime_seconds = now};
     next_query = now + (utc ? REFRESH_SECONDS : RETRY_SECONDS);
+    reply_deadline = 0;
+    timeout_queued = false;
     query_in_flight = false;
     taskEXIT_CRITICAL(&clock_lock);
 }
 
-static void close_client(void *unused) {
-    (void)unused;
+static void close_client(uint64_t utc) {
     udp_remove(client);
     client = NULL;
-    finish(0);
+    finish(utc);
+}
+
+static bool reply_expired(uint64_t now) {
+    taskENTER_CRITICAL(&clock_lock);
+    bool expired = reply_deadline && now >= reply_deadline;
+    taskEXIT_CRITICAL(&clock_lock);
+    return expired;
+}
+
+static void expire_reply(void *unused) {
+    (void)unused;
+    if (client && reply_expired(uptime())) close_client(0);
 }
 
 static void received(void *unused, struct udp_pcb *pcb, struct pbuf *p,
@@ -51,16 +63,12 @@ static void received(void *unused, struct udp_pcb *pcb, struct pbuf *p,
     (void)unused;
     uint8_t reply[TV4_NTP_PACKET_SIZE];
     uint64_t utc = 0;
-    if (port == NTP_PORT && ip_addr_cmp(address, &pcb->remote_ip) && p->tot_len == sizeof(reply) &&
+    if (!reply_expired(uptime()) && port == NTP_PORT && ip_addr_cmp(address, &pcb->remote_ip) && p->tot_len == sizeof(reply) &&
         pbuf_copy_partial(p, reply, sizeof(reply), 0) == sizeof(reply)) {
         utc = panel_time_from_reply(reply, sizeof(reply), request_token);
     }
     pbuf_free(p);
-    if (!utc) return;
-    sys_untimeout(close_client, NULL);
-    udp_remove(client);
-    client = NULL;
-    finish(utc);
+    if (utc) close_client(utc);
 }
 
 static void resolved(const char *name, const ip_addr_t *address, void *unused) {
@@ -74,7 +82,7 @@ static void resolved(const char *name, const ip_addr_t *address, void *unused) {
     esp_fill_random(request_token, sizeof(request_token));
     memcpy(request + 40, request_token, sizeof(request_token));
     struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, sizeof(request), PBUF_RAM);
-    if (!p) { close_client(NULL); return; }
+    if (!p) { close_client(0); return; }
 
     err_t sent = pbuf_take(p, request, sizeof(request));
     if (sent == ERR_OK) sent = udp_connect(client, address, NTP_PORT);
@@ -83,8 +91,11 @@ static void resolved(const char *name, const ip_addr_t *address, void *unused) {
         sent = udp_send(client, p);
     }
     pbuf_free(p);
-    if (sent == ERR_OK) sys_timeout(REPLY_TIMEOUT_MS, close_client, NULL);
-    else close_client(NULL);
+    if (sent != ERR_OK) { close_client(0); return; }
+    uint64_t deadline = uptime() + REPLY_TIMEOUT_SECONDS;
+    taskENTER_CRITICAL(&clock_lock);
+    reply_deadline = deadline;
+    taskEXIT_CRITICAL(&clock_lock);
 }
 
 static void start_query(void *unused) {
@@ -96,13 +107,20 @@ static void start_query(void *unused) {
     else if (status != ERR_INPROGRESS) finish(0);
 }
 
-void panel_clock_request(void) {
+void panel_clock_tick(bool online) {
     uint64_t now = uptime();
     taskENTER_CRITICAL(&clock_lock);
-    bool due = !query_in_flight && now >= next_query;
+    bool due = online && !query_in_flight && now >= next_query;
+    bool expire = reply_deadline && now >= reply_deadline && !timeout_queued;
     if (due) query_in_flight = true;
+    if (expire) timeout_queued = true;
     taskEXIT_CRITICAL(&clock_lock);
     if (due && tcpip_try_callback(start_query, NULL) != ERR_OK) finish(0);
+    if (expire && tcpip_try_callback(expire_reply, NULL) != ERR_OK) {
+        taskENTER_CRITICAL(&clock_lock);
+        timeout_queued = false;
+        taskEXIT_CRITICAL(&clock_lock);
+    }
 }
 
 uint64_t panel_clock_read(void) {
@@ -112,6 +130,6 @@ uint64_t panel_clock_read(void) {
     return panel_time_at(sample, uptime());
 }
 #else
-void panel_clock_request(void) {}
+void panel_clock_tick(bool online) { (void)online; }
 uint64_t panel_clock_read(void) { return 0; }
 #endif
