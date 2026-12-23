@@ -1,0 +1,36 @@
+{
+  "status": "PASS",
+  "version": "a9048f7",
+  "app_sha256": "bddbd7e8a3be7ed5fa6c6ca7bb0f9af4c1055122f2c161fba3f27f42289bf236",
+  "backup_bytes": 16777216,
+  "independent_copies": true,
+  "previous_factory_restored": false,
+  "stm32_accessed": false,
+  "full_flash_digest_verified": true,
+  "factory_readback_bytes": 2097152,
+  "factory_readback_sha256": "d05ef1aba41e31ed93a7aae6829a7c67c389f06c707bb7adfa5b0a414df3349e",
+  "nvs_matches_snapshot": true,
+  "retained_version": "a9048f7",
+  "health": {
+    "samples": 11,
+    "uptime_ms": 56292,
+    "wifi_connected": true,
+    "maximum_touch_age_ms": 15,
+    "minimum_owner_stack": 11220,
+    "minimum_internal_free": 108355,
+    "minimum_psram_free": 6028000,
+    "watchdog_boot": false
+  },
+  "heartbeat_events": [
+    "up"
+  ],
+  "uart_seconds": 65.177,
+  "source_commit": "a9048f7b306371e88984ff80a44c74097067167f",
+  "sdk": "6.1.1",
+  "profile": "rev12-ota-can-program-sd",
+  "ota1_preserved": true,
+  "duplicate_write": false,
+  "bootloader_partition_table_and_ota_data_preserved": true,
+  "display_clock_owner_confirmed": false,
+  "physical_microsd_verified": false
+}
