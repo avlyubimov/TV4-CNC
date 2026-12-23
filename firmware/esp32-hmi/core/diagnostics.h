@@ -4,6 +4,14 @@
 #include <stdint.h>
 /* LVGL owner only. Fixed logarithmic bins: p95 is an upper-bound estimate. */
 typedef struct { uint32_t bins[17], count, maximum; } diag_histogram_t;
+typedef enum {
+    DIAG_CAN_DISABLED, DIAG_CAN_UNAVAILABLE, DIAG_CAN_RUNNING,
+    DIAG_CAN_STOPPED, DIAG_CAN_BUS_OFF, DIAG_CAN_RECOVERING,
+} diag_can_state;
+typedef struct {
+    diag_can_state state;
+    uint32_t heartbeat_frames, invalid_frames, bus_errors, rx_errors, rx_missed, rx_overruns;
+} diag_can_snapshot;
 typedef struct {
     uint32_t uptime_ms, window_ms, refresh_hz, render_max_ms, render_p95_ms;
     uint32_t render_samples, event_samples, touch_age_ms;
@@ -17,6 +25,7 @@ typedef struct {
     uint32_t ota_stack,heap_min_scope;
     bool ota_enabled,ota_stack_valid;
     bool board, resources_valid, rev12;
+    diag_can_snapshot can;
 } diag_record_t;
 typedef struct {
     diag_record_t record;
