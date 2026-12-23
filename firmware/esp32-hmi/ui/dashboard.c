@@ -8,6 +8,7 @@
 #include "panel_time.h"
 #include "profile_preview.h"
 #include "part_catalog.h"
+#include "tools.h"
 #include <string.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,14 +41,16 @@ static bool threads_dirty,threads_show_profile;
 static lv_obj_t *threads_profile_button,*threads_calculator,*threads_profile_graph,*threads_profile_caption;
 static profile_outline thread_outline;
 enum { PARTS_PER_PAGE=4, CONE_OPTIONS=3 };
-static lv_obj_t *parts_panel,*parts_buttons[PARTS_PER_PAGE],*parts_tabs[PART_GROUPS];
+static lv_obj_t *parts_panel,*parts_content,*parts_buttons[PARTS_PER_PAGE],*parts_tabs[PART_GROUPS];
 static lv_obj_t *parts_previous,*parts_next,*parts_page_label,*parts_shape,*parts_dimensions;
-static lv_obj_t *parts_header,*parts_source,*parts_cone_controls,*parts_view_toggle;
+static lv_obj_t *parts_header,*parts_source,*parts_cone_controls,*parts_view_toggle,*parts_edit_button;
+static lv_obj_t *parts_editor,*parts_input[2],*parts_keyboard,*parts_input_message;
 static lv_obj_t *parts_lengths[CONE_OPTIONS],*parts_diameters[CONE_OPTIONS],*parts_small_label,*parts_length_label;
 static const unsigned cone_diameters[]={20,30,40};
 static const unsigned cone_lengths[]={20,40,60};
 static const unsigned morse_lengths[]={10,20,30};
-static unsigned parts_index,parts_page,parts_length,parts_diameter,parts_morse_length;
+static unsigned parts_index,parts_page,parts_morse_length;
+static uint32_t cone_small_um,cone_length_um,sphere_diameter_um;
 static part_group parts_group;
 static bool parts_dirty,parts_end_view;
 static profile_outline parts_outline;
@@ -491,6 +494,7 @@ static void parts_group_event(lv_event_t *event) {
     if(group==parts_group)return;
     parts_group=group;
     parts_index=parts_page=0;
+    sphere_diameter_um=0;
     parts_end_view=false;parts_dirty=true;
 }
 
@@ -500,21 +504,23 @@ static void parts_page_event(lv_event_t *event) {
     else if(!next && parts_page)parts_page--;
     else return;
     parts_index=parts_page*PARTS_PER_PAGE;
+    sphere_diameter_um=0;
     parts_dirty=true;
 }
 
 static void parts_select_event(lv_event_t *event) {
     unsigned item=parts_page*PARTS_PER_PAGE+(unsigned)(uintptr_t)lv_event_get_user_data(event);
-    if(item>=part_catalog_count(parts_group) || item==parts_index)return;
+    if(item>=part_catalog_count(parts_group) || (item==parts_index && !sphere_diameter_um))return;
     parts_index=item;
+    sphere_diameter_um=0;
     parts_dirty=true;
 }
 
 static void parts_cone_event(lv_event_t *event) {
     unsigned choice=(unsigned)(uintptr_t)lv_event_get_user_data(event);
-    if(choice<CONE_OPTIONS)parts_diameter=choice;
+    if(choice<CONE_OPTIONS)cone_small_um=cone_diameters[choice]*1000;
     else if(parts_group==PART_MORSE)parts_morse_length=choice-CONE_OPTIONS;
-    else parts_length=choice-CONE_OPTIONS;
+    else cone_length_um=cone_lengths[choice-CONE_OPTIONS]*1000;
     parts_dirty=true;
 }
 
@@ -522,6 +528,109 @@ static void parts_view_event(lv_event_t *event) {
     (void)event;
     parts_end_view=!parts_end_view;
     parts_dirty=true;
+}
+
+static void parts_input_select(lv_obj_t *field) {
+    lv_obj_t *previous=lv_keyboard_get_textarea(parts_keyboard);
+    if(previous)lv_obj_remove_state(previous,LV_STATE_USER_1);
+    lv_keyboard_set_textarea(parts_keyboard,field);
+    lv_obj_add_state(field,LV_STATE_USER_1);
+}
+
+static void parts_editor_close(lv_event_t *event) {
+    bool apply=(uintptr_t)lv_event_get_user_data(event)!=0;
+    bool sphere=parts_group==PART_SPHERE;
+    if(apply) {
+        int32_t values[2];
+        for(unsigned i=0;i<(sphere?1u:2u);i++) {
+            if(!tools_parse_mm(lv_textarea_get_text(parts_input[i]),&values[i]) ||
+               values[i]<2 || values[i]>1000000) {
+                lv_label_set_text_static(parts_input_message,tr(NULL,S_PART_INPUT_RANGE));
+                parts_input_select(parts_input[i]);
+                return;
+            }
+        }
+        if(sphere)sphere_diameter_um=(uint32_t)values[0];
+        else {cone_small_um=(uint32_t)values[0];cone_length_um=(uint32_t)values[1];}
+        parts_dirty=true;
+    }
+    lv_obj_delete(parts_editor);
+    parts_editor=NULL;
+    lv_obj_remove_flag(parts_content,LV_OBJ_FLAG_HIDDEN);
+}
+
+static void parts_editor_focus(lv_event_t *event) {
+    parts_input_select(lv_event_get_target(event));
+    lv_label_set_text_static(parts_input_message,"");
+}
+
+static void parts_editor_clear(lv_event_t *event) {
+    (void)event;
+    lv_textarea_set_text(lv_keyboard_get_textarea(parts_keyboard),"");
+    lv_label_set_text_static(parts_input_message,"");
+}
+
+static void parts_editor_open(lv_event_t *event) {
+    (void)event;
+    if(parts_editor)return;
+    bool sphere=parts_group==PART_SPHERE;
+    uint32_t values[]={cone_small_um,cone_length_um};
+    if(sphere) {
+        values[0]=sphere_diameter_um;
+        if(!values[0]) {
+            part_dimensions dimensions;
+            if(!part_catalog_preview(PART_SPHERE,parts_index,0,0,&dimensions,&parts_outline))return;
+            values[0]=dimensions.outside_um;
+        }
+    }
+
+    parts_editor=panel(parts_panel,1,1,703,345,0x172631);
+    lv_obj_add_flag(parts_editor,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(parts_content,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *title=label(parts_editor,tr(NULL,S_PART_EDIT),16,13,300);
+    lv_obj_set_style_text_font(title,&tv4_ru_20,0);
+    for(unsigned i=0;i<(sphere?1u:2u);i++) {
+        int y=54+(int)i*91;
+        label(parts_editor,tr(NULL,sphere?S_PART_DIAMETER:i?S_PART_LENGTH:S_PART_SMALL_D),16,y,260);
+        char value[20];format_mm((int32_t)values[i],value,sizeof(value));
+        parts_input[i]=lv_textarea_create(parts_editor);
+        lv_obj_set_pos(parts_input[i],16,y+23);
+        lv_obj_set_size(parts_input[i],245,51);
+        lv_obj_set_style_text_font(parts_input[i],&tv4_ru_20,0);
+        lv_obj_set_style_text_color(parts_input[i],lv_color_hex(0xf4faff),0);
+        lv_obj_set_style_bg_color(parts_input[i],lv_color_hex(0x152a3b),0);
+        lv_obj_set_style_border_color(parts_input[i],lv_color_hex(0x50687b),0);
+        lv_obj_set_style_border_color(parts_input[i],lv_color_hex(0x27d3ff),LV_STATE_USER_1);
+        lv_textarea_set_one_line(parts_input[i],true);
+        lv_textarea_set_max_length(parts_input[i],12);
+        lv_textarea_set_accepted_chars(parts_input[i],"0123456789,.");
+        lv_textarea_set_text(parts_input[i],value);
+        lv_obj_add_event_cb(parts_input[i],parts_editor_focus,LV_EVENT_CLICKED,NULL);
+    }
+    parts_input_message=label(parts_editor,"",16,237,256);
+    lv_obj_set_style_text_color(parts_input_message,lv_color_hex(0xffbe66),0);
+    catalog_button(parts_editor,S_CLEAR,16,277,78,parts_editor_clear,0);
+    catalog_button(parts_editor,S_CANCEL,99,277,78,parts_editor_close,0);
+    catalog_button(parts_editor,S_ACCEPT,182,277,79,parts_editor_close,1);
+
+    static const char *const keys[]={"7","8","9","\n","4","5","6","\n","1","2","3","\n",",","0",LV_SYMBOL_BACKSPACE,""};
+    static const lv_buttonmatrix_ctrl_t controls[]={
+        1,1,1,1,1,1,1,1,1,1,1,1
+    };
+    parts_keyboard=lv_keyboard_create(parts_editor);
+    lv_obj_set_align(parts_keyboard,LV_ALIGN_TOP_LEFT);
+    lv_obj_set_pos(parts_keyboard,282,15);
+    lv_obj_set_size(parts_keyboard,404,312);
+    lv_keyboard_set_map(parts_keyboard,LV_KEYBOARD_MODE_USER_1,keys,controls);
+    lv_keyboard_set_mode(parts_keyboard,LV_KEYBOARD_MODE_USER_1);
+    parts_input_select(parts_input[0]);
+    static lv_font_t key_font;
+    key_font=tv4_ru_20;
+    key_font.fallback=LV_FONT_DEFAULT;
+    lv_obj_set_style_text_font(parts_keyboard,&key_font,LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(parts_keyboard,lv_color_hex(0x0b1723),0);
+    lv_obj_set_style_bg_color(parts_keyboard,lv_color_hex(0x29445c),LV_PART_ITEMS);
+    lv_obj_set_style_text_color(parts_keyboard,lv_color_hex(0xf4faff),LV_PART_ITEMS);
 }
 
 static void refresh_parts(void) {
@@ -538,21 +647,24 @@ static void refresh_parts(void) {
         const char *name=part_catalog_designation(parts_group,index);
         lv_obj_update_flag(parts_buttons[i],LV_OBJ_FLAG_HIDDEN,name==NULL);
         if(name)lv_label_set_text_static(lv_obj_get_child(parts_buttons[i],0),name);
-        lv_obj_set_state(parts_buttons[i],LV_STATE_CHECKED,index==parts_index);
+        lv_obj_set_state(parts_buttons[i],LV_STATE_CHECKED,index==parts_index && !sphere_diameter_um);
     }
     lv_label_set_text_fmt(parts_page_label,"%u / %u",parts_page+1,pages);
     lv_obj_set_state(parts_previous,LV_STATE_DISABLED,parts_page==0);
     lv_obj_set_state(parts_next,LV_STATE_DISABLED,parts_page+1==pages);
-    lv_label_set_text_static(parts_header,part_catalog_designation(parts_group,parts_index));
-    if(parts_group!=PART_GROOVE)lv_label_set_text_static(parts_source,tr(NULL,sources[parts_group]));
+    lv_label_set_text_static(parts_header,sphere_diameter_um?tr(NULL,S_PART_CUSTOM_DIAMETER):
+                             part_catalog_designation(parts_group,parts_index));
+    if(parts_group!=PART_GROOVE)
+        lv_label_set_text_static(parts_source,sphere_diameter_um?"":tr(NULL,sources[parts_group]));
 
     bool morse=parts_group==PART_MORSE;
     bool cone=parts_group==PART_CONE || morse;
-    unsigned length_index=morse?parts_morse_length:parts_length;
     const unsigned *lengths=morse?morse_lengths:cone_lengths;
+    uint32_t length_um=morse?morse_lengths[parts_morse_length]*1000:cone_length_um;
     bool ring=parts_group==PART_BEARING || parts_group==PART_WASHER;
     lv_obj_update_flag(parts_cone_controls,LV_OBJ_FLAG_HIDDEN,!cone);
     lv_obj_update_flag(parts_view_toggle,LV_OBJ_FLAG_HIDDEN,!ring);
+    lv_obj_update_flag(parts_edit_button,LV_OBJ_FLAG_HIDDEN,morse || (!cone && parts_group!=PART_SPHERE));
     lv_label_set_text_static(lv_obj_get_child(parts_view_toggle,0),tr(NULL,parts_end_view?S_PART_SECTION:S_PART_END));
     lv_obj_set_width(parts_shape,cone?255:439);
     lv_obj_update_flag(parts_small_label,LV_OBJ_FLAG_HIDDEN,morse);
@@ -562,8 +674,8 @@ static void refresh_parts(void) {
         lv_obj_update_flag(parts_diameters[i],LV_OBJ_FLAG_HIDDEN,morse);
         lv_obj_set_y(parts_lengths[i],morse?18:92);
         lv_label_set_text_fmt(lv_obj_get_child(parts_lengths[i],0),"%u",lengths[i]);
-        lv_obj_set_state(parts_lengths[i],LV_STATE_CHECKED,i==length_index);
-        lv_obj_set_state(parts_diameters[i],LV_STATE_CHECKED,i==parts_diameter);
+        lv_obj_set_state(parts_lengths[i],LV_STATE_CHECKED,length_um==lengths[i]*1000);
+        lv_obj_set_state(parts_diameters[i],LV_STATE_CHECKED,cone_small_um==cone_diameters[i]*1000);
     }
 
     if(parts_group==PART_GROOVE) {
@@ -581,14 +693,15 @@ static void refresh_parts(void) {
     }
 
     part_dimensions dimensions;
-    if(!part_catalog_preview(parts_group,parts_index,cone_diameters[parts_diameter]*1000,
-                             lengths[length_index]*1000,&dimensions,&parts_outline))return;
+    bool valid=sphere_diameter_um?part_sphere_preview(sphere_diameter_um,&dimensions,&parts_outline):
+        part_catalog_preview(parts_group,parts_index,cone_small_um,length_um,&dimensions,&parts_outline);
+    if(!valid)return;
     if(ring && parts_end_view)part_catalog_end_view(parts_group,parts_index,&parts_outline);
     char outer[20],inner[20],length[20];
     format_mm((int32_t)dimensions.outside_um,outer,sizeof(outer));
     format_mm((int32_t)dimensions.length_um,length,sizeof(length));
     if(parts_group==PART_SPHERE) {
-        format_mm((int32_t)(dimensions.outside_um/2),inner,sizeof(inner));
+        format_mm((int32_t)((dimensions.outside_um+1)/2),inner,sizeof(inner));
         lv_label_set_text_fmt(parts_dimensions,tr(NULL,formats[parts_group]),outer,inner);
     } else {
         format_mm((int32_t)dimensions.inside_um,inner,sizeof(inner));
@@ -599,30 +712,35 @@ static void refresh_parts(void) {
 
 static void create_parts(lv_obj_t *root) {
     parts_panel=panel(root,89,56,705,347,0x14212b);
-    lv_obj_t *title=label(parts_panel,tr(NULL,S_PARTS),16,11,326);
+    parts_content=lv_obj_create(parts_panel);
+    lv_obj_remove_style_all(parts_content);
+    lv_obj_set_size(parts_content,lv_pct(100),lv_pct(100));
+    lv_obj_remove_flag(parts_content,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *title=label(parts_content,tr(NULL,S_PARTS),16,11,326);
     lv_obj_set_style_text_font(title,&tv4_ru_20,0);
-    muted(label(parts_panel,tr(NULL,S_PARTS_NOTE),16,39,324));
-    lv_obj_t *back=button(parts_panel,S_THREADS_BACK,-1,510,7,178,44,false);
+    muted(label(parts_content,tr(NULL,S_PARTS_NOTE),16,39,324));
+    lv_obj_t *back=button(parts_content,S_THREADS_BACK,-1,510,7,178,44,false);
     lv_obj_add_flag(back,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(back,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_TOOLS);
     const string_id tabs[]={S_PART_CONES,S_PART_SPHERES,S_PART_BEARINGS,S_PART_WASHERS,S_PART_MORSE,S_PART_GROOVES};
     const int gap=4, tab_width=(672-(PART_GROUPS-1)*gap)/PART_GROUPS;
     for(unsigned i=0;i<PART_GROUPS;i++)
-        parts_tabs[i]=catalog_button(parts_panel,tabs[i],16+(tab_width+gap)*(int)i,60,tab_width,parts_group_event,i);
+        parts_tabs[i]=catalog_button(parts_content,tabs[i],16+(tab_width+gap)*(int)i,60,tab_width,parts_group_event,i);
     for(unsigned i=0;i<PARTS_PER_PAGE;i++)
-        parts_buttons[i]=catalog_button(parts_panel,S_EMPTY,16,110+47*(int)i,191,parts_select_event,i);
-    parts_previous=catalog_button(parts_panel,S_PREVIOUS,16,299,68,parts_page_event,0);
-    parts_next=catalog_button(parts_panel,S_NEXT,139,299,68,parts_page_event,1);
+        parts_buttons[i]=catalog_button(parts_content,S_EMPTY,16,110+47*(int)i,191,parts_select_event,i);
+    parts_previous=catalog_button(parts_content,S_PREVIOUS,16,299,68,parts_page_event,0);
+    parts_next=catalog_button(parts_content,S_NEXT,139,299,68,parts_page_event,1);
     lv_obj_set_style_opa(parts_previous,LV_OPA_50,LV_STATE_DISABLED);
     lv_obj_set_style_opa(parts_next,LV_OPA_50,LV_STATE_DISABLED);
-    parts_page_label=label(parts_panel,"",85,316,53);
+    parts_page_label=label(parts_content,"",85,316,53);
     lv_obj_set_style_text_align(parts_page_label,LV_TEXT_ALIGN_CENTER,0);
 
-    lv_obj_t *detail=panel(parts_panel,217,110,471,233,0x1a2935);
+    lv_obj_t *detail=panel(parts_content,217,110,471,233,0x1a2935);
     parts_header=label(detail,"",16,9,246);
     lv_obj_set_style_text_font(parts_header,&tv4_ru_20,0);
     parts_source=label(detail,"",16,38,285);muted(parts_source);
     parts_view_toggle=catalog_button(detail,S_PART_END,309,9,146,parts_view_event,0);
+    parts_edit_button=catalog_button(detail,S_PART_EDIT,309,2,146,parts_editor_open,0);
     parts_shape=panel(detail,16,62,439,122,0x07131e);
     profile_preview_attach(parts_shape,&parts_outline);
     parts_dimensions=label(detail,"",16,198,439);
@@ -1031,7 +1149,7 @@ static void apply_view(void) {
     if(view==VIEW_THREADS && !threads_panel) create_threads(lv_screen_active());
     if(view!=VIEW_THREADS && threads_panel) { lv_obj_delete(threads_panel);threads_panel=NULL; }
     if(view==VIEW_PARTS && !parts_panel)create_parts(lv_screen_active());
-    if(view!=VIEW_PARTS && parts_panel) {lv_obj_delete(parts_panel);parts_panel=NULL;}
+    if(view!=VIEW_PARTS && parts_panel) {lv_obj_delete(parts_panel);parts_panel=parts_editor=NULL;}
     if(view==VIEW_PROGRAM) {
         if(!program_panel)create_program_view(lv_screen_active());
         program_availability();
@@ -1367,8 +1485,9 @@ void dashboard_create(dashboard_source source) {
     threads_panel=NULL;threads_group=threads_page=0;threads_dirty=false;
     threads_size=threads_variant=threads_turn_index=0;
     threads_show_profile=false;
-    parts_panel=NULL;parts_group=PART_CONE;
-    parts_index=parts_page=parts_diameter=0;parts_length=parts_morse_length=1;
+    parts_panel=parts_editor=NULL;parts_group=PART_CONE;
+    parts_index=parts_page=sphere_diameter_um=0;parts_morse_length=1;
+    cone_small_um=cone_diameters[0]*1000;cone_length_um=cone_lengths[1]*1000;
     parts_dirty=parts_end_view=false;
     settings_panel=NULL;firmware_view=(firmware_view_t){0};firmware_info_reset(&firmware_info);
     program_panel=NULL;program_intent=-1;program_busy=program_available=false;program_count=0;

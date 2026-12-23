@@ -44,6 +44,11 @@ int main(void) {
     assert(outline.points[0].z_um==6250 && outline.points[8].radial_um==6250);
     assert(outline.points[16].z_um==-6250 && outline.points[24].radial_um==-6250);
     assert(outline.points[32].z_um==6250 && outline.points[32].radial_um==0);
+    assert(part_sphere_preview(13750,&dimensions,&outline));
+    assert(dimensions.outside_um==13750 && dimensions.length_um==13750 && outline.count==33);
+    assert(outline.points[0].z_um==6875 && outline.points[24].radial_um==-6875);
+    assert(!part_sphere_preview(1,&dimensions,&outline) && !outline.count);
+    assert(!part_sphere_preview(UINT32_MAX,&dimensions,&outline) && !outline.count);
     assert(part_catalog_preview(PART_BEARING,3,0,0,&dimensions,&outline));
     assert(dimensions.inside_um==15000 && dimensions.outside_um==35000 && dimensions.length_um==11000);
     assert(outline.count==10 && outline.points[5].starts_contour);

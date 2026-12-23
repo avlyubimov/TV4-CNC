@@ -24,6 +24,8 @@ bool part_catalog_preview(part_group group, size_t index, uint32_t cone_small_um
                           uint32_t cone_length_um, part_dimensions *dimensions,
                           profile_outline *outline);
 
+bool part_sphere_preview(uint32_t diameter_um, part_dimensions *dimensions, profile_outline *outline);
+
 /* End view of the two concentric envelope diameters of a bearing or washer. */
 bool part_catalog_end_view(part_group group, size_t index, profile_outline *outline);
 

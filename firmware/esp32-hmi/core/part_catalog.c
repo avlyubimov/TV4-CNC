@@ -132,11 +132,20 @@ bool part_catalog_preview(part_group group,size_t index,uint32_t cone_small_um,u
                 .inside_um=cone_small_um,.length_um=cone_length_um};
         }
         cone_outline(outline,*dimensions);
+    } else if(group==PART_SPHERE) {
+        return part_sphere_preview(entry->dimensions.outside_um,dimensions,outline);
     } else {
         *dimensions=entry->dimensions;
-        if(group==PART_SPHERE)append_circle(outline,dimensions->outside_um);
-        else ring_outline(outline,*dimensions);
+        ring_outline(outline,*dimensions);
     }
+    return true;
+}
+
+bool part_sphere_preview(uint32_t diameter_um,part_dimensions *dimensions,profile_outline *outline) {
+    *dimensions=(part_dimensions){0};outline->count=0;
+    if(diameter_um<2 || diameter_um>INT32_MAX)return false;
+    *dimensions=(part_dimensions){.outside_um=diameter_um,.length_um=diameter_um};
+    append_circle(outline,diameter_um);
     return true;
 }
 
