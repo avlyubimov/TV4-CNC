@@ -137,6 +137,16 @@ UI читает статическую очередь длиной 1 без I²C
 сохраняется, пока панель включена. Справочник работает без сети и карты
 памяти. Параметры станка и инструмента с этого экрана не изменяются.
 
+«Профиль» показывает три шага выбранной резьбы в продольном сечении.
+У M и UNC/UNF показан основной профиль с углом 60°, у трубной G —
+скруглённый профиль Whitworth с углом 55°. Шаг и выбранный размер
+сохраняются при переключении между профилем и расчётом хода. Чертёж
+показывает основной профиль. Посадка, допуски и форма инструмента
+для него не рассчитываются.
+[ISO 68-1:2023](https://www.iso.org/standard/85107.html),
+[ASME B1.1](https://www.asme.org/codes-standards/find-codes-standards/b1-1-unified-inch-screw-threads-un-unr-thread-form),
+[ISO 228-1](https://www.iso.org/standard/33777.html).
+
 Источники таблиц.
 
 - Метрические шаги — [ISO 261](https://www.iso.org/standard/4165.html), [таблица ISO 262 Bossard](https://www.bossard.com/ch-en/-/media/bossard-group/website/documents/technical-resources/en/f-079-en.pdf#page=2) и [таблица мелких шагов Radii](https://www.radii.com.mx/en/tools/reference-tables/iso-261-metric-threads).

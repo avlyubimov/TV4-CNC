@@ -276,6 +276,12 @@ static void thread_reference_preview(lv_obj_t *root) {
     assert(lv_obj_get_height(find_button(root,"M10"))>=44);
     assert(lv_obj_has_state(find_button(root,"1,250"),LV_STATE_CHECKED));
     save_frame("threads-reference");
+    press(root,S_THREADS_PROFILE);
+    assert(has_label(root,tr(NULL,S_THREADS_SECTION_M)) && has_label(root,"1,250"));
+    assert(!has_label(root,"6,250"));
+    save_frame("thread-profile-metric");
+    press(root,S_THREADS_BACK_TO_TRAVEL);
+    assert(has_label(root,"6,250"));
     press(root,S_NEXT);
     press(root,S_NEXT);
     press(root,S_NEXT);
@@ -293,6 +299,10 @@ static void thread_reference_preview(lv_obj_t *root) {
     press_text(root,"G 1/4");
     assert(has_label(root,"Ниток/дюйм · 19") && has_label(root,"1,337") && has_label(root,"13,368"));
     assert(!find_button(root,"UNF · 28 TPI"));
+    press(root,S_THREADS_PROFILE);
+    assert(has_label(root,tr(NULL,S_THREADS_SECTION_G)) && has_label(root,"1,337"));
+    save_frame("thread-profile-whitworth");
+    press(root,S_THREADS_BACK_TO_TRAVEL);
     press(root,S_THREADS_BACK);
     assert(dashboard_get_view()==VIEW_TOOLS && lv_obj_get_child_count(root)==children);
     press(root,S_THREADS);
