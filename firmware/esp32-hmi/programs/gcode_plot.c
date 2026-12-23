@@ -8,12 +8,12 @@ typedef enum { MOTION_NONE, MOTION_RAPID, MOTION_LINEAR, MOTION_CW, MOTION_CCW }
 static const double turn = 6.28318530717958647692;
 typedef struct {
     motion_mode motion;
-    bool relative, inches, absolute_center;
+    bool relative, inches, absolute_center, diameter_x;
     unsigned known_axes;
     int32_t x, z;
 } plot_state;
 typedef struct {
-    int motion_code, distance_code, unit_code, center_code;
+    int motion_code, distance_code, unit_code, center_code, lathe_code;
     unsigned axes, center_axes;
     int64_t x_reals, z_reals, i_reals, k_reals, radius;
     bool radius_set, stop, delimiter, has_word;
@@ -59,6 +59,7 @@ static gcode_plot_status modal(int *value, int code) {
 static gcode_plot_status g_word(plot_block *block, int code) {
     switch (code) {
     case 0: case 1: case 2: case 3: case 80: return modal(&block->motion_code, code);
+    case 7: case 8: return modal(&block->lathe_code, code);
     case 20: case 21: return modal(&block->unit_code, code);
     case 90: case 91: return modal(&block->distance_code, code);
     case 18: case 40: case 49: case 54: case 94: case 95: case 97: return GCODE_PLOT_OK;
@@ -75,7 +76,8 @@ static gcode_plot_status m_word(plot_block *block, int code) {
 }
 
 static gcode_plot_status parse_block(const char *p, plot_block *block) {
-    *block = (plot_block){.motion_code = -1, .distance_code = -1, .unit_code = -1, .center_code = -1};
+    *block = (plot_block){.motion_code = -1, .distance_code = -1, .unit_code = -1,
+                          .center_code = -1, .lathe_code = -1};
     unsigned seen = 0;
     while (*p) {
         if (space(*p)) { p++; continue; }
@@ -132,9 +134,12 @@ static gcode_plot_status parse_block(const char *p, plot_block *block) {
     return GCODE_PLOT_OK;
 }
 
-static bool coordinate(int64_t real, int32_t previous, bool relative, bool inches, int32_t *out) {
+static bool coordinate(int64_t real, int32_t previous, bool relative, bool inches,
+                       unsigned divisor, int32_t *out) {
     int64_t magnitude = real < 0 ? -real : real;
-    int64_t um = inches ? (magnitude * 254 + 5000) / 10000 : (magnitude + 500) / 1000;
+    int64_t numerator = inches ? magnitude * 254 : magnitude;
+    int64_t denominator = (inches ? 10000 : 1000) * divisor;
+    int64_t um = (numerator + denominator / 2) / denominator;
     int64_t target = (real < 0 ? -um : um) + (relative ? previous : 0);
     if (target < INT32_MIN || target > INT32_MAX) return false;
     *out = (int32_t)target;
@@ -154,7 +159,7 @@ static gcode_plot_status arc_center(const plot_block *block, const plot_state *s
     if (block->radius_set) {
         if (block->center_axes || !block->axes) return GCODE_PLOT_INVALID;
         int32_t specified;
-        if (!coordinate(block->radius, 0, false, start->inches, &specified)) return GCODE_PLOT_LIMIT;
+        if (!coordinate(block->radius, 0, false, start->inches, 1, &specified)) return GCODE_PLOT_LIMIT;
         double dx = (double)x - start->x, dz = (double)z - start->z;
         double chord = hypot(dx, dz), radius = fabs((double)specified);
         if (chord == 0 || chord > 2 * radius) return GCODE_PLOT_INVALID;
@@ -165,9 +170,10 @@ static gcode_plot_status arc_center(const plot_block *block, const plot_state *s
     } else {
         if (!block->center_axes || (start->absolute_center && block->center_axes != (AXIS_X | AXIS_Z)))
             return GCODE_PLOT_INVALID;
+        /* In G18 the I center value stays radial even when the X word is a diameter. */
         int32_t i, k;
-        if (!coordinate(block->i_reals, start->x, !start->absolute_center, start->inches, &i) ||
-            !coordinate(block->k_reals, start->z, !start->absolute_center, start->inches, &k))
+        if (!coordinate(block->i_reals, start->x, !start->absolute_center, start->inches, 1, &i) ||
+            !coordinate(block->k_reals, start->z, !start->absolute_center, start->inches, 1, &k))
             return GCODE_PLOT_LIMIT;
         *cx = i;
         *cz = k;
@@ -212,6 +218,7 @@ static gcode_plot_status apply_block(const plot_block *block, plot_state *state,
     if (block->distance_code >= 0) state->relative = block->distance_code == 91;
     if (block->unit_code >= 0) state->inches = block->unit_code == 20;
     if (block->center_code >= 0) state->absolute_center = block->center_code == 90;
+    if (block->lathe_code >= 0) state->diameter_x = block->lathe_code == 7;
     bool arc = state->motion == MOTION_CW || state->motion == MOTION_CCW;
     bool center = block->center_axes || block->radius_set;
     if (center && !arc) return GCODE_PLOT_INVALID;
@@ -220,9 +227,11 @@ static gcode_plot_status apply_block(const plot_block *block, plot_state *state,
         return GCODE_PLOT_UNSUPPORTED;
 
     int32_t x = state->x, z = state->z;
-    if ((block->axes & AXIS_X) && !coordinate(block->x_reals, state->x, state->relative, state->inches, &x))
+    unsigned x_divisor = state->diameter_x ? 2 : 1;
+    if ((block->axes & AXIS_X) &&
+        !coordinate(block->x_reals, state->x, state->relative, state->inches, x_divisor, &x))
         return GCODE_PLOT_LIMIT;
-    if ((block->axes & AXIS_Z) && !coordinate(block->z_reals, state->z, state->relative, state->inches, &z))
+    if ((block->axes & AXIS_Z) && !coordinate(block->z_reals, state->z, state->relative, state->inches, 1, &z))
         return GCODE_PLOT_LIMIT;
     gcode_plot_status status = GCODE_PLOT_OK;
     if (arc) {

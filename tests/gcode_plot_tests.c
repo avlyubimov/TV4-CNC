@@ -27,6 +27,17 @@ int main(void) {
     assert(plot.points[0].x_um == 25400 && plot.points[0].z_um == 12700);
     assert(plot.points[1].x_um == 25399 && plot.points[2].z_um == 12701);
 
+    plot = read_text("G21 G7 G0 X40 Z2\nG91 G1 X-4 Z-2\nG90 G8 X9 Z-1\nG7 G20 X1 Z.5\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 4);
+    assert(plot.points[0].x_um == 20000 && plot.points[0].z_um == 2000);
+    assert(plot.points[1].x_um == 18000 && plot.points[1].z_um == 0);
+    assert(plot.points[2].x_um == 9000 && plot.points[2].z_um == -1000);
+    assert(plot.points[3].x_um == 12700 && plot.points[3].z_um == 12700);
+    plot = read_text("G7 G0 X.001 Z0\nG1 X-.001 Z1\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.points[0].x_um == 1 && plot.points[1].x_um == -1);
+    plot = read_text("G7 G8 G0 X20 Z0\n");
+    assert(plot.status == GCODE_PLOT_INVALID && plot.line == 1 && plot.count == 0);
+
     plot = read_text("G0 X0 Z0\nG1 Z1\nG81 Z2 R1\n");
     assert(plot.status == GCODE_PLOT_UNSUPPORTED && plot.line == 3 && plot.count == 0);
     plot = read_text("G90 G91 G0 X0 Z0\n");
@@ -56,6 +67,17 @@ int main(void) {
     assert(plot.status == GCODE_PLOT_OK && plot.count == 7);
     assert(plot.points[3].x_um == 7071 && plot.points[3].z_um == 7071);
     assert(plot.points[6].x_um == 10000 && plot.points[6].z_um == 0 && !plot.points[6].rapid);
+
+    plot = read_text("G18 G7 G0 X20 Z10\nG3 X0 Z0 I-10\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 7);
+    assert(plot.points[3].x_um == 7071 && plot.points[3].z_um == 2929);
+    assert(plot.points[6].x_um == 0 && plot.points[6].z_um == 0);
+    plot = read_text("G18 G7 G0 X40 Z0\nG90.1 G3 X20 Z-10 I10 K0\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 7);
+    assert(plot.points[3].x_um == 17071 && plot.points[3].z_um == -7071);
+    plot = read_text("G0 X0 Z10\nG7 G2 X20 Z0 R10\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 7);
+    assert(plot.points[3].x_um == 2929 && plot.points[3].z_um == 2929);
 
     plot = read_text("G0 X0 Z10\nG2 X10 Z0 R10\n");
     assert(plot.status == GCODE_PLOT_OK && plot.count == 7);
