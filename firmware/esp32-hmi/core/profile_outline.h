@@ -14,7 +14,7 @@ typedef struct {
     profile_point points[PROFILE_OUTLINE_POINTS];
 } profile_outline;
 
-typedef enum { PROFILE_THREAD_60, PROFILE_THREAD_WHITWORTH } profile_thread_form;
+typedef enum { PROFILE_THREAD_60, PROFILE_THREAD_WHITWORTH, PROFILE_THREAD_TRAPEZOID } profile_thread_form;
 
 /* Basic axial-section profile for a single-start thread. The radial origin is
  * the root level in this view, not the machine axis or a thread diameter. */

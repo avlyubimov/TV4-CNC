@@ -4,7 +4,7 @@
 #include "profile_outline.h"
 
 typedef enum {
-    PART_CONE, PART_SPHERE, PART_BEARING, PART_WASHER, PART_GROUPS,
+    PART_CONE, PART_SPHERE, PART_BEARING, PART_WASHER, PART_MORSE, PART_GROUPS,
 } part_group;
 
 typedef struct {
@@ -17,7 +17,8 @@ typedef struct {
 size_t part_catalog_count(part_group group);
 const char *part_catalog_designation(part_group group, size_t index);
 
-/* The cone uses the selected small diameter and length; all other dimensions
+/* The cone uses the selected small diameter and length. Morse uses the selected length
+ * from the gauge diameter; all other dimensions
  * come from the catalog. The outline is an axial section in radial and axial µm. */
 bool part_catalog_preview(part_group group, size_t index, uint32_t cone_small_um,
                           uint32_t cone_length_um, part_dimensions *dimensions,

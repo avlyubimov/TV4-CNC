@@ -13,6 +13,11 @@ static const pitch_point basic_60[]={
     {0,0}, {125000,0}, {437500,541266}, {562500,541266}, {875000,0}, {1000000,0},
 };
 
+/* ISO Tr: 30-degree basic flanks and height P/2. */
+static const pitch_point trapezoid[]={
+    {0,0}, {183013,0}, {316987,500000}, {683013,500000}, {816987,0}, {1000000,0},
+};
+
 /* Whitworth 55-degree basic form. The shoulders and roots sample arcs of
  * radius 0.137329*P with a crest-to-root distance of 0.640327*P. */
 static const pitch_point whitworth[]={
@@ -52,6 +57,8 @@ bool profile_thread_outline(profile_outline *outline, profile_thread_form form, 
         points=basic_60;count=sizeof(basic_60)/sizeof(*basic_60);break;
     case PROFILE_THREAD_WHITWORTH:
         points=whitworth;count=sizeof(whitworth)/sizeof(*whitworth);break;
+    case PROFILE_THREAD_TRAPEZOID:
+        points=trapezoid;count=sizeof(trapezoid)/sizeof(*trapezoid);break;
     default:
         return false;
     }

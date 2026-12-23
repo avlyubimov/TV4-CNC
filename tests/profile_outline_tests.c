@@ -26,6 +26,11 @@ int main(void) {
     assert(outline.points[9].z_um==669 && outline.points[9].radial_um==856);
     assert(outline.points[54].z_um==4011 && outline.points[54].radial_um==0);
 
+    assert(profile_thread_outline(&outline,PROFILE_THREAD_TRAPEZOID,4000));
+    assert(outline.count==16 && maximum_radius(&outline)==2000);
+    assert(outline.points[2].z_um==1268 && outline.points[3].z_um==2732);
+    assert(outline.points[15].z_um==12000);
+
     assert(!profile_thread_outline(&outline,PROFILE_THREAD_60,0) && !outline.count);
     assert(!profile_thread_outline(&outline,PROFILE_THREAD_60,UINT32_MAX) && !outline.count);
     part_dimensions dimensions;
@@ -49,6 +54,10 @@ int main(void) {
     assert(outline.points[0].z_um==10000 && outline.points[33].z_um==5250 && outline.points[33].starts_contour);
     assert(!part_catalog_end_view(PART_CONE,0,&outline) && !outline.count);
     assert(!part_catalog_preview(PART_CONE,0,UINT32_MAX,20000,&dimensions,&outline) && !outline.count);
+    assert(part_catalog_preview(PART_MORSE,2,0,20000,&dimensions,&outline));
+    assert(dimensions.outside_um==17780 && dimensions.inside_um==16781 && dimensions.length_um==20000);
+    assert(outline.count==5 && outline.points[1].radial_um==8890);
+    assert(!part_catalog_preview(PART_MORSE,0,0,UINT32_MAX,&dimensions,&outline) && !outline.count);
     assert(!part_catalog_preview(PART_GROUPS,0,0,0,&dimensions,&outline) && !outline.count);
     return 0;
 }

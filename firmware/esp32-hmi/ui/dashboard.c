@@ -29,7 +29,7 @@ static bool view_requested;
 static lv_obj_t *home_objects[96], *navigation[6], *diag_panel, *log_panel, *tools_panel, *wifi_panel;
 static lv_obj_t *settings_panel;
 enum { THREADS_PER_PAGE = 4, THREAD_VARIANTS = 4, THREAD_TURN_OPTIONS = 3 };
-typedef enum { THREAD_METRIC, THREAD_UNIFIED, THREAD_PIPE, THREAD_GROUPS } thread_group;
+typedef enum { THREAD_METRIC, THREAD_UNIFIED, THREAD_PIPE, THREAD_TRAPEZOID, THREAD_GROUPS } thread_group;
 static lv_obj_t *threads_panel, *threads_tabs[THREAD_GROUPS], *threads_sizes[THREADS_PER_PAGE];
 static lv_obj_t *threads_previous, *threads_next, *threads_page_label;
 static lv_obj_t *threads_designation, *threads_pitch, *threads_travel, *threads_options;
@@ -43,10 +43,11 @@ enum { PARTS_PER_PAGE=4, CONE_OPTIONS=3 };
 static lv_obj_t *parts_panel,*parts_buttons[PARTS_PER_PAGE],*parts_tabs[PART_GROUPS];
 static lv_obj_t *parts_previous,*parts_next,*parts_page_label,*parts_shape,*parts_dimensions;
 static lv_obj_t *parts_header,*parts_source,*parts_cone_controls,*parts_view_toggle;
-static lv_obj_t *parts_lengths[CONE_OPTIONS],*parts_diameters[CONE_OPTIONS];
+static lv_obj_t *parts_lengths[CONE_OPTIONS],*parts_diameters[CONE_OPTIONS],*parts_small_label,*parts_length_label;
 static const unsigned cone_diameters[]={20,30,40};
 static const unsigned cone_lengths[]={20,40,60};
-static unsigned parts_index,parts_page,parts_length,parts_diameter;
+static const unsigned morse_lengths[]={10,20,30};
+static unsigned parts_index,parts_page,parts_length,parts_diameter,parts_morse_length;
 static part_group parts_group;
 static bool parts_dirty,parts_end_view;
 static profile_outline parts_outline;
@@ -282,6 +283,10 @@ static const thread_row pipe_threads[] = {
     {"G 1/8", {28}}, {"G 1/4", {19}}, {"G 3/8", {19}}, {"G 1/2", {14}}, {"G 3/4", {14}},
     {"G 1", {11}}, {"G 1 1/4", {11}}, {"G 1 1/2", {11}}, {"G 2", {11}},
 };
+static const thread_row trapezoid_threads[]={
+    {"Tr 8", {1500}}, {"Tr 10", {2000}}, {"Tr 12", {3000}}, {"Tr 16", {4000}},
+    {"Tr 20", {4000}}, {"Tr 24", {5000}}, {"Tr 30", {6000}}, {"Tr 40", {7000}},
+};
 static const struct {
     const thread_row *rows;
     unsigned count;
@@ -290,6 +295,7 @@ static const struct {
     [THREAD_METRIC]={metric_threads, sizeof(metric_threads)/sizeof(*metric_threads), S_THREADS_METRIC},
     [THREAD_UNIFIED]={unified_threads, sizeof(unified_threads)/sizeof(*unified_threads), S_THREADS_UN},
     [THREAD_PIPE]={pipe_threads, sizeof(pipe_threads)/sizeof(*pipe_threads), S_THREADS_PIPE},
+    [THREAD_TRAPEZOID]={trapezoid_threads, sizeof(trapezoid_threads)/sizeof(*trapezoid_threads), S_THREADS_TR},
 };
 
 static void threads_group_event(lv_event_t *event) {
@@ -341,25 +347,29 @@ static void refresh_thread_detail(void) {
     unsigned value=row->variants[threads_variant];
     unsigned turns=threads_turns[threads_turn_index];
     unsigned pitch=value, travel=value*turns;
-    if(threads_group!=THREAD_METRIC) {
+    bool metric_pitch=threads_group==THREAD_METRIC || threads_group==THREAD_TRAPEZOID;
+    if(!metric_pitch) {
         pitch=(25400u+value/2u)/value;
         travel=(25400u*turns+value/2u)/value;
     }
     lv_label_set_text_static(threads_designation,row->size);
     lv_label_set_text_fmt(threads_pitch,"%u,%03u",pitch/1000u,pitch%1000u);
     lv_label_set_text_fmt(threads_travel,"%u,%03u",travel/1000u,travel%1000u);
-    if(threads_group==THREAD_PIPE)lv_label_set_text_fmt(threads_options,"%s · %u",tr(NULL,S_THREADS_TPI),value);
-    else lv_label_set_text_static(threads_options,tr(NULL,S_THREADS_PITCH_OPTIONS));
+    bool multiple_steps=row->variants[1]!=0;
+    bool display_tpi=threads_group==THREAD_PIPE;
+    lv_obj_update_flag(threads_options,LV_OBJ_FLAG_HIDDEN,!multiple_steps && !display_tpi);
+    if(display_tpi)lv_label_set_text_fmt(threads_options,"%s · %u",tr(NULL,S_THREADS_TPI),value);
+    else if(multiple_steps)lv_label_set_text_static(threads_options,tr(NULL,S_THREADS_PITCH_OPTIONS));
     for(unsigned i=0;i<THREAD_VARIANTS;i++) {
         lv_obj_t *button=threads_variants[i];
         unsigned variant=row->variants[i];
-        if(!variant || threads_group==THREAD_PIPE) {
+        if(!variant || !multiple_steps) {
             lv_obj_add_flag(button,LV_OBJ_FLAG_HIDDEN);
             continue;
         }
         lv_obj_remove_flag(button,LV_OBJ_FLAG_HIDDEN);
         lv_obj_t *caption=lv_obj_get_child(button,0);
-        if(threads_group==THREAD_METRIC)lv_label_set_text_fmt(caption,"%u,%03u",variant/1000u,variant%1000u);
+        if(metric_pitch)lv_label_set_text_fmt(caption,"%u,%03u",variant/1000u,variant%1000u);
         else lv_label_set_text_fmt(caption,"%s · %u TPI",i?"UNF":"UNC",variant);
         lv_obj_set_state(button,LV_STATE_CHECKED,i==threads_variant);
     }
@@ -372,9 +382,13 @@ static void refresh_thread_detail(void) {
     lv_label_set_text_static(lv_obj_get_child(threads_profile_button,0),
                              tr(NULL,threads_show_profile?S_THREADS_BACK_TO_TRAVEL:S_THREADS_PROFILE));
     if(threads_show_profile) {
-        static const string_id captions[]={S_THREADS_SECTION_M,S_THREADS_SECTION_UN,S_THREADS_SECTION_G};
-        profile_thread_form form=threads_group==THREAD_PIPE?PROFILE_THREAD_WHITWORTH:PROFILE_THREAD_60;
-        profile_thread_outline(&thread_outline,form,pitch);
+        int graph_top=multiple_steps?127:70;
+        lv_obj_set_y(threads_profile_graph,graph_top);
+        lv_obj_set_height(threads_profile_graph,203-graph_top);
+        static const string_id captions[]={S_THREADS_SECTION_M,S_THREADS_SECTION_UN,S_THREADS_SECTION_G,S_THREADS_SECTION_TR};
+        static const profile_thread_form forms[]={PROFILE_THREAD_60,PROFILE_THREAD_60,
+                                                   PROFILE_THREAD_WHITWORTH,PROFILE_THREAD_TRAPEZOID};
+        profile_thread_outline(&thread_outline,forms[threads_group],pitch);
         lv_label_set_text_static(threads_profile_caption,tr(NULL,captions[threads_group]));
         lv_obj_invalidate(threads_profile_graph);
     }
@@ -423,7 +437,7 @@ static void create_threads(lv_obj_t *root) {
     threads_profile_button=catalog_button(threads_panel,S_THREADS_PROFILE,347,7,152,threads_profile_event,0);
     muted(label(threads_panel,tr(NULL,S_THREADS_NOTE),16,39,324));
     for(unsigned i=0;i<THREAD_GROUPS;i++)
-        threads_tabs[i]=catalog_button(threads_panel,thread_groups[i].tab,16+226*(int)i,60,220,threads_group_event,i);
+        threads_tabs[i]=catalog_button(threads_panel,thread_groups[i].tab,16+169*(int)i,60,165,threads_group_event,i);
     for(unsigned i=0;i<THREADS_PER_PAGE;i++)
         threads_sizes[i]=catalog_button(threads_panel,S_EMPTY,16,110+47*(int)i,191,threads_size_event,i);
     threads_previous=catalog_button(threads_panel,S_PREVIOUS,16,299,68,threads_page_event,0);
@@ -499,6 +513,7 @@ static void parts_select_event(lv_event_t *event) {
 static void parts_cone_event(lv_event_t *event) {
     unsigned choice=(unsigned)(uintptr_t)lv_event_get_user_data(event);
     if(choice<CONE_OPTIONS)parts_diameter=choice;
+    else if(parts_group==PART_MORSE)parts_morse_length=choice-CONE_OPTIONS;
     else parts_length=choice-CONE_OPTIONS;
     parts_dirty=true;
 }
@@ -511,8 +526,10 @@ static void parts_view_event(lv_event_t *event) {
 
 static void refresh_parts(void) {
     parts_dirty=false;
-    static const string_id sources[]={S_PART_CONE_REF,S_PART_SPHERE_REF,S_PART_BEARING_REF,S_PART_WASHER_REF};
-    static const string_id formats[]={S_PART_CONE_DIMS,S_PART_SPHERE_DIMS,S_PART_BEARING_DIMS,S_PART_WASHER_DIMS};
+    static const string_id sources[]={S_PART_CONE_REF,S_PART_SPHERE_REF,S_PART_BEARING_REF,
+                                      S_PART_WASHER_REF,S_PART_MORSE_REF};
+    static const string_id formats[]={S_PART_CONE_DIMS,S_PART_SPHERE_DIMS,S_PART_BEARING_DIMS,
+                                      S_PART_WASHER_DIMS,S_PART_CONE_DIMS};
     unsigned count=(unsigned)part_catalog_count(parts_group);
     unsigned pages=(count+PARTS_PER_PAGE-1)/PARTS_PER_PAGE;
     for(unsigned i=0;i<PART_GROUPS;i++)lv_obj_set_state(parts_tabs[i],LV_STATE_CHECKED,i==parts_group);
@@ -529,20 +546,29 @@ static void refresh_parts(void) {
     lv_label_set_text_static(parts_header,part_catalog_designation(parts_group,parts_index));
     lv_label_set_text_static(parts_source,tr(NULL,sources[parts_group]));
 
-    bool cone=parts_group==PART_CONE;
+    bool morse=parts_group==PART_MORSE;
+    bool cone=parts_group==PART_CONE || morse;
+    unsigned length_index=morse?parts_morse_length:parts_length;
+    const unsigned *lengths=morse?morse_lengths:cone_lengths;
     bool ring=parts_group==PART_BEARING || parts_group==PART_WASHER;
     lv_obj_update_flag(parts_cone_controls,LV_OBJ_FLAG_HIDDEN,!cone);
     lv_obj_update_flag(parts_view_toggle,LV_OBJ_FLAG_HIDDEN,!ring);
     lv_label_set_text_static(lv_obj_get_child(parts_view_toggle,0),tr(NULL,parts_end_view?S_PART_SECTION:S_PART_END));
     lv_obj_set_width(parts_shape,cone?255:439);
+    lv_obj_update_flag(parts_small_label,LV_OBJ_FLAG_HIDDEN,morse);
+    lv_obj_set_y(parts_length_label,morse?0:72);
+    lv_label_set_text_static(parts_length_label,tr(NULL,morse?S_PART_SEGMENT_LENGTH:S_PART_LENGTH));
     for(unsigned i=0;i<CONE_OPTIONS;i++) {
-        lv_obj_set_state(parts_lengths[i],LV_STATE_CHECKED,i==parts_length);
+        lv_obj_update_flag(parts_diameters[i],LV_OBJ_FLAG_HIDDEN,morse);
+        lv_obj_set_y(parts_lengths[i],morse?18:92);
+        lv_label_set_text_fmt(lv_obj_get_child(parts_lengths[i],0),"%u",lengths[i]);
+        lv_obj_set_state(parts_lengths[i],LV_STATE_CHECKED,i==length_index);
         lv_obj_set_state(parts_diameters[i],LV_STATE_CHECKED,i==parts_diameter);
     }
 
     part_dimensions dimensions;
     if(!part_catalog_preview(parts_group,parts_index,cone_diameters[parts_diameter]*1000,
-                             cone_lengths[parts_length]*1000,&dimensions,&parts_outline))return;
+                             lengths[length_index]*1000,&dimensions,&parts_outline))return;
     if(ring && parts_end_view)part_catalog_end_view(parts_group,parts_index,&parts_outline);
     char outer[20],inner[20],length[20];
     format_mm((int32_t)dimensions.outside_um,outer,sizeof(outer));
@@ -565,9 +591,9 @@ static void create_parts(lv_obj_t *root) {
     lv_obj_t *back=button(parts_panel,S_THREADS_BACK,-1,510,7,178,44,false);
     lv_obj_add_flag(back,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(back,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_TOOLS);
-    const string_id tabs[]={S_PART_CONES,S_PART_SPHERES,S_PART_BEARINGS,S_PART_WASHERS};
+    const string_id tabs[]={S_PART_CONES,S_PART_SPHERES,S_PART_BEARINGS,S_PART_WASHERS,S_PART_MORSE};
     for(unsigned i=0;i<PART_GROUPS;i++)
-        parts_tabs[i]=catalog_button(parts_panel,tabs[i],16+169*(int)i,60,165,parts_group_event,i);
+        parts_tabs[i]=catalog_button(parts_panel,tabs[i],16+135*(int)i,60,131,parts_group_event,i);
     for(unsigned i=0;i<PARTS_PER_PAGE;i++)
         parts_buttons[i]=catalog_button(parts_panel,S_EMPTY,16,110+47*(int)i,191,parts_select_event,i);
     parts_previous=catalog_button(parts_panel,S_PREVIOUS,16,299,68,parts_page_event,0);
@@ -580,7 +606,7 @@ static void create_parts(lv_obj_t *root) {
     lv_obj_t *detail=panel(parts_panel,217,110,471,233,0x1a2935);
     parts_header=label(detail,"",16,9,246);
     lv_obj_set_style_text_font(parts_header,&tv4_ru_20,0);
-    parts_source=label(detail,"",16,38,246);muted(parts_source);
+    parts_source=label(detail,"",16,38,285);muted(parts_source);
     parts_view_toggle=catalog_button(detail,S_PART_END,309,9,146,parts_view_event,0);
     parts_shape=panel(detail,16,62,439,122,0x07131e);
     profile_preview_attach(parts_shape,&parts_outline);
@@ -592,8 +618,8 @@ static void create_parts(lv_obj_t *root) {
     lv_obj_remove_flag(parts_cone_controls,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_pos(parts_cone_controls,284,48);
     lv_obj_set_size(parts_cone_controls,171,143);
-    muted(label(parts_cone_controls,tr(NULL,S_PART_SMALL_D),0,0,171));
-    muted(label(parts_cone_controls,tr(NULL,S_PART_LENGTH),0,72,171));
+    parts_small_label=label(parts_cone_controls,tr(NULL,S_PART_SMALL_D),0,0,171);muted(parts_small_label);
+    parts_length_label=label(parts_cone_controls,tr(NULL,S_PART_LENGTH),0,72,171);muted(parts_length_label);
     for(unsigned i=0;i<CONE_OPTIONS;i++) {
         parts_diameters[i]=catalog_button(parts_cone_controls,S_EMPTY,56*(int)i,18,51,parts_cone_event,i);
         parts_lengths[i]=catalog_button(parts_cone_controls,S_EMPTY,56*(int)i,92,51,parts_cone_event,i+CONE_OPTIONS);
@@ -1327,7 +1353,7 @@ void dashboard_create(dashboard_source source) {
     threads_size=threads_variant=threads_turn_index=0;
     threads_show_profile=false;
     parts_panel=NULL;parts_group=PART_CONE;
-    parts_index=parts_page=parts_diameter=0;parts_length=1;
+    parts_index=parts_page=parts_diameter=0;parts_length=parts_morse_length=1;
     parts_dirty=parts_end_view=false;
     settings_panel=NULL;firmware_view=(firmware_view_t){0};firmware_info_reset(&firmware_info);
     program_panel=NULL;program_intent=-1;program_busy=program_available=false;program_count=0;

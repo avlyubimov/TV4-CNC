@@ -294,6 +294,16 @@ static void thread_reference_preview(lv_obj_t *root) {
     press_text(root,"10");
     assert(has_label(root,"1/4") && has_label(root,"0,907") && has_label(root,"9,071"));
 
+    press(root,S_THREADS_TR);
+    press_text(root,"Tr 16");
+    press_text(root,"5");
+    assert(has_label(root,"4,000") && has_label(root,"20,000"));
+    press(root,S_THREADS_PROFILE);
+    assert(has_label(root,tr(NULL,S_THREADS_SECTION_TR)) && has_label(root,"4,000"));
+    save_frame("thread-profile-trapezoid");
+    press(root,S_THREADS_BACK_TO_TRAVEL);
+    press_text(root,"10");
+
     press(root,S_THREADS_PIPE);
     assert(has_label(root,"G 1/8") && has_label(root,"0,907"));
     press_text(root,"G 1/4");
@@ -356,6 +366,13 @@ static void part_catalog_preview_ui(lv_obj_t *root) {
     press(root,S_PARTS);
     assert(has_label(root,"d 10,500 · D 20,000 · h 2,000 мм"));
     assert(find_button(root,tr(NULL,S_PART_SECTION)));
+    press(root,S_PART_MORSE);
+    press_text(root,"MT2");
+    assert(has_label(root,"d 16,781 · D 17,780 · L 20,000 мм"));
+    assert(has_label(root,tr(NULL,S_PART_MORSE_REF)) && !has_label(root,tr(NULL,S_PART_SMALL_D)));
+    press_text(root,"30");
+    assert(has_label(root,"d 16,281 · D 17,780 · L 30,000 мм"));
+    save_frame("catalog-morse");
     press(root,S_HOME);
     assert(lv_obj_get_child_count(root)==children);
     model_t after=dashboard_snapshot();
