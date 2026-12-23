@@ -47,7 +47,8 @@ static lv_obj_t *control(lv_obj_t *parent,const char *caption,unsigned action,in
     lv_obj_set_style_radius(b,7,0);lv_obj_set_style_text_font(b,&tv4_button_12,0);
     lv_obj_set_style_bg_color(b,lv_color_hex(0x058be4),LV_STATE_PRESSED);
     lv_obj_t *l=lv_label_create(b);lv_label_set_text(l,caption);lv_obj_center(l);
-    lv_obj_add_event_cb(b,clicked,LV_EVENT_CLICKED,(void *)(uintptr_t)action);return b;
+    if(action) lv_obj_add_event_cb(b,clicked,LV_EVENT_CLICKED,(void *)(uintptr_t)action);
+    return b;
 }
 static int32_t *component(tool_geometry_t *g,unsigned index) {
     return index==0?&g->x_um:index==1?&g->z_um:&g->radius_um;
@@ -151,13 +152,15 @@ static bool execute(model_t *m,unsigned action) {
     }
     return true;
 }
-lv_obj_t *tools_view_create(lv_obj_t *parent) {
+lv_obj_t *tools_view_create(lv_obj_t *parent, lv_event_cb_t open_threads, void *data) {
     initialized=modal=false;used=read_index=write_index=dropped=selected=0;revision=0;message=S_TOOL_SELECT_HINT;
     root=box(parent,89,56,705,347);lv_obj_set_style_text_font(root,&tv4_ru_12,0);
     content=lv_obj_create(root);lv_obj_remove_style_all(content);lv_obj_set_size(content,705,347);lv_obj_remove_flag(content,LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *title=text(content,tr(0,S_TOOLS),14,10,674);lv_obj_set_style_text_font(title,&tv4_ru_20,0);
+    lv_obj_t *title=text(content,tr(0,S_TOOLS),14,10,505);lv_obj_set_style_text_font(title,&tv4_ru_20,0);
+    lv_obj_t *threads=control(content,tr(0,S_THREADS),0,545,2,145,44);
+    lv_obj_add_event_cb(threads,open_threads,LV_EVENT_CLICKED,data);
     storage=STORAGE_RAM;
-    storage_label=text(content,"",14,40,300);text(content,tr(0,S_TOOL_NOTE),330,40,360);
+    storage_label=text(content,"",14,47,300);text(content,tr(0,S_TOOL_NOTE),330,47,360);
     for(unsigned i=0;i<TOOL_COUNT;i++) {
         char caption[80];snprintf(caption,sizeof(caption),tr(0,S_FMT_TOOL_ROW),i+1,tr(0,short_names[i]));
         rows[i]=control(content,caption,A_ROW+i,14,70+i*54,186,44);
