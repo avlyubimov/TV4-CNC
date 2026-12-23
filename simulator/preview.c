@@ -656,5 +656,25 @@ int main(int argc,char **argv) {
     firmware_navigation(root,wifi_password);
     tool_storage_preview(root);
     ota_preview(root);
+    assert(has_label(root,"18:24") && has_label(root,"36 °C") && has_label(root,"24.1 В"));
+    dashboard_set_device_uptime(61);
+    check_dashboard_layout(root);
+    assert(has_label(root,"00:01") && has_label(root,tr(NULL,S_UPTIME)));
+    assert(has_label(root,tr(NULL,S_TELEMETRY_UNAVAILABLE)));
+    assert(!has_label(root,"18:24") && !has_label(root,"36 °C") && !has_label(root,"24.1 В"));
+    dashboard_set_device_uptime(99u*3600u+59u*60u);
+    assert(has_label(root,"99:59"));
+    check_dashboard_layout(root);
+    dashboard_set_device_uptime(100u*3600u);
+    assert(has_label(root,"4 д"));
+    check_dashboard_layout(root);
+    dashboard_set_device_uptime(UINT64_MAX);
+    assert(has_label(root,"999+ д"));
+    check_dashboard_layout(root);
+    assert(dashboard_post_event(EV_ACK));
+    assert(dashboard_post_event(EV_NEW_SIM));
+    dashboard_update();
+    dashboard_set_device_uptime(3661);
+    save_frame("device-status");
     puts("LVGL 9 render and Cyrillic coverage passed"); return 0;
 }

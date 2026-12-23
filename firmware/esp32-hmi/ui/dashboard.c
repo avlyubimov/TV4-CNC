@@ -14,6 +14,8 @@ LV_FONT_DECLARE(tv4_digits_36);
 LV_FONT_DECLARE(tv4_digits_32);
 static model_t model, rendered;
 static diagnostics_t diagnostics;
+static lv_obj_t *panel_clock,*clock_caption,*temperature,*voltage;
+static uint64_t displayed_uptime_minutes;
 diagnostics_t *dashboard_diagnostics(void) { return &diagnostics; }
 static bool view_valid;
 static dashboard_view_t view, pending_view;
@@ -454,9 +456,10 @@ void dashboard_create(void) {
     lv_obj_align(lv_obj_get_child(tab,0),LV_ALIGN_RIGHT_MID,-9,0);
     frame_control=button(s,S_MACHINE_TAG,EV_FRAME_TOGGLE,480,6,98,34,false);
     line(s,590,8,1,29);
-    lv_obj_t *time=label(s,"18:24",603,5,66);
-    lv_obj_set_style_text_font(time,&tv4_ru_14,0);
-    muted(label(s,tr(0,S_DATE),603,26,78));
+    displayed_uptime_minutes=UINT64_MAX;
+    panel_clock=label(s,"18:24",603,5,66);
+    lv_obj_set_style_text_font(panel_clock,&tv4_ru_14,0);
+    clock_caption=label(s,tr(0,S_DATE),603,26,78);muted(clock_caption);
     icon(s,&tv4_icon_wifi,685,15,20);
     lv_obj_t *wifi_icon=lv_obj_get_child(s,-1);wifi_view_set_indicator(wifi_icon);
     lv_obj_add_flag(wifi_icon,LV_OBJ_FLAG_CLICKABLE);lv_obj_set_ext_click_area(wifi_icon,10);
@@ -592,9 +595,9 @@ void dashboard_create(void) {
     controller_link=label(s,tr(0,S_OFF),126,433,77);muted(controller_link);
     controller_online=false;line(s,208,428,1,23);
     icon(s,&tv4_icon_thermo,224,429,18); muted(label(s,tr(0,S_TEMPERATURE),250,433,82));
-    label(s,"36 °C",340,433,52);line(s,400,427,1,23);
+    temperature=label(s,"36 °C",340,433,52);line(s,400,427,1,23);
     icon(s,&tv4_icon_bolt,416,429,17); muted(label(s,tr(0,S_VOLTAGE),441,433,80));
-    label(s,"24.1 В",533,433,60);
+    voltage=label(s,"24.1 В",533,433,60);
     /* Hazard stripes are decorative; a screen STOP is never a safety E-stop. */
     lv_obj_t *hazard=panel(s,607,413,187,49,0xdec028);
     lv_obj_set_style_bg_grad_color(hazard,lv_color_hex(0xb6900a),0);
@@ -611,6 +614,30 @@ void dashboard_create(void) {
     lv_display_add_event_cb(lv_display_get_default(),render_event,LV_EVENT_ALL,NULL);
     dashboard_update();
 }
+void dashboard_set_device_uptime(uint64_t seconds)
+{
+    uint64_t minutes=seconds/60;
+    if(displayed_uptime_minutes==minutes)
+        return;
+    if(displayed_uptime_minutes==UINT64_MAX) {
+        lv_label_set_text_static(clock_caption,tr(NULL,S_UPTIME));
+        lv_label_set_text_static(temperature,tr(NULL,S_TELEMETRY_UNAVAILABLE));
+        lv_label_set_text_static(voltage,tr(NULL,S_TELEMETRY_UNAVAILABLE));
+        muted(temperature);
+        muted(voltage);
+    }
+    displayed_uptime_minutes=minutes;
+    if(minutes<100u*60u)
+        lv_label_set_text_fmt(panel_clock,"%02u:%02u",(unsigned)(minutes/60),(unsigned)(minutes%60));
+    else {
+        uint64_t days=minutes/(24u*60u);
+        if(days<=999)
+            lv_label_set_text_fmt(panel_clock,"%u д",(unsigned)days);
+        else
+            lv_label_set_text_static(panel_clock,"999+ д");
+    }
+}
+
 void dashboard_set_controller_link(bool online)
 {
     if (controller_online == online)
