@@ -4,7 +4,15 @@
 #include <stdint.h>
 #include "gcode_plot.h"
 
-enum { PROGRAM_LIST_CAPACITY = 4, PROGRAM_NAME_SIZE = 64, PROGRAM_ROWS = 10, PROGRAM_COLUMNS = 23 };
+enum {
+    PROGRAM_LIST_CAPACITY = 4, PROGRAM_NAME_SIZE = 64, PROGRAM_DIRECTORY_SIZE = 128,
+    PROGRAM_ROWS = 10, PROGRAM_COLUMNS = 23,
+};
+
+typedef struct {
+    char name[PROGRAM_NAME_SIZE];
+    bool directory;
+} program_item;
 typedef enum {
     PROGRAM_LIST, PROGRAM_PREVIEW, PROGRAM_PLOT,
 } program_request_kind;
@@ -21,6 +29,9 @@ typedef struct {
     /* File name for preview or an exclusive boundary for directory paging. */
     char name[PROGRAM_NAME_SIZE];
     bool before;
+    bool anchor_directory;
+    /* Canonical path relative to the card root. Empty means the root. */
+    char directory[PROGRAM_DIRECTORY_SIZE];
     /* A zero line opens a file. A known cursor requires the original stamp. */
     program_cursor cursor;
     program_file_stamp stamp;
@@ -36,7 +47,7 @@ typedef struct {
         struct {
             unsigned count;
             bool previous, next, truncated;
-            char names[PROGRAM_LIST_CAPACITY][PROGRAM_NAME_SIZE];
+            program_item items[PROGRAM_LIST_CAPACITY];
         } list;
         struct {
             char name[PROGRAM_NAME_SIZE];
@@ -51,5 +62,5 @@ typedef struct {
     };
 } program_result;
 
-/* Read only the root of a mounted volume. Results are for display. */
+/* Read a mounted volume without modifying it. Results are for display. */
 void program_read_files(const char *root, const program_request *request, program_result *result);

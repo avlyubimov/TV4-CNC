@@ -71,6 +71,8 @@ def verify(build, profile, version, *, write_report=True, memory_diagnostics=Fal
     if program_sd:
         require(profile != "headless" and config.get("FATFS_LFN_HEAP", False),
                 "microSD viewer requires the Rev 1.2 and FAT long filenames")
+        require(config.get("FATFS_API_ENCODING_UTF_8", False),
+                "microSD viewer requires UTF-8 filenames from FatFs")
     actual_reproducible = config.get("APP_REPRODUCIBLE_BUILD", False)
     require(type(actual_reproducible) is bool and (not actual_reproducible or ota),
             "reproducible release configuration belongs only to rev12-ota")

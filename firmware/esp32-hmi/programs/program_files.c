@@ -4,72 +4,147 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 #include <sys/stat.h>
 
-enum { DIR_ENTRY_LIMIT = 256 };
+enum { DIR_ENTRY_LIMIT = 256, STORAGE_PATH_SIZE = 256 };
+
+/* ASCII and the two-byte Unicode block containing the Russian alphabet. */
+static int next_name_character(const char **text)
+{
+    unsigned first = (unsigned char)**text;
+    if (!first) return 0;
+    ++*text;
+    if (first < 0x80) return (int)first;
+
+    unsigned second = (unsigned char)**text;
+    if ((first != 0xd0 && first != 0xd1) || second < 0x80 || second > 0xbf)
+        return -1;
+    ++*text;
+    return (int)((first & 31u) * 64u + (second & 63u));
+}
+
+static int sort_key(int c)
+{
+    if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    if (c >= 0x0410 && c <= 0x042f) c += 32;
+    /* Ё sorts after Е. Even keys leave a place between Е and Ж. */
+    if (c == 0x0401 || c == 0x0451) return 2 * 0x0435 + 1;
+    return 2 * c;
+}
 
 static int name_order(const char *a, const char *b)
 {
-    while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
-        ++a;
-        ++b;
+    for (;;) {
+        int first = sort_key(next_name_character(&a));
+        int second = sort_key(next_name_character(&b));
+        if (first != second || !first) return first - second;
     }
-    return tolower((unsigned char)*a) - tolower((unsigned char)*b);
+}
+
+static bool component_valid(const char *name)
+{
+    size_t length = strnlen(name, PROGRAM_NAME_SIZE);
+    if (length == 0 || length == PROGRAM_NAME_SIZE || name[0] == '.')
+        return false;
+    int c;
+    while ((c = next_name_character(&name)) != 0) {
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '.' || c == '_' || c == '-' || c == ' ' ||
+              (c >= 0x0410 && c <= 0x044f) || c == 0x0401 || c == 0x0451))
+            return false;
+    }
+    return true;
 }
 
 static bool file_name_valid(const char *name)
 {
-    size_t length = strnlen(name, PROGRAM_NAME_SIZE);
-    if (length < 4 || length == PROGRAM_NAME_SIZE || name[0] == '.')
+    if (!component_valid(name))
         return false;
-    for (size_t i = 0; i < length; i++) {
-        char c = name[i];
-        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-              c == '.' || c == '_' || c == '-' || c == ' '))
-            return false;
-    }
     const char *extension = strrchr(name, '.');
     return extension && (!name_order(extension, ".nc") || !name_order(extension, ".ngc") ||
                          !name_order(extension, ".tap") || !name_order(extension, ".gcode"));
 }
 
-static int compare_names(const char *a, const char *b)
+static bool physical_stat(const char *path, struct stat *info)
 {
+#ifdef ESP_PLATFORM
+    return stat(path, info) == 0;
+#else
+    return lstat(path, info) == 0;
+#endif
+}
+
+static bool resolve_directory(const char *root, const char *directory,
+                              char path[STORAGE_PATH_SIZE])
+{
+    size_t length = strlen(root);
+    if (length >= STORAGE_PATH_SIZE || strnlen(directory, PROGRAM_DIRECTORY_SIZE) == PROGRAM_DIRECTORY_SIZE)
+        return false;
+    memcpy(path, root, length + 1);
+    while (*directory) {
+        size_t count = strcspn(directory, "/");
+        if (!count || count >= PROGRAM_NAME_SIZE || length + count + 1 >= STORAGE_PATH_SIZE)
+            return false;
+        char component[PROGRAM_NAME_SIZE];
+        memcpy(component, directory, count);
+        component[count] = '\0';
+        if (!component_valid(component)) return false;
+
+        path[length++] = '/';
+        memcpy(path + length, component, count + 1);
+        length += count;
+        struct stat info;
+        if (!physical_stat(path, &info) || !S_ISDIR(info.st_mode)) return false;
+        directory += count;
+        if (*directory && !*++directory) return false;
+    }
+    return true;
+}
+
+static int compare_items(const char *a, bool a_directory, const char *b, bool b_directory)
+{
+    if (a_directory != b_directory) return a_directory ? -1 : 1;
     int order = name_order(a, b);
     return order ? order : strcmp(a, b);
 }
 
-static void keep_file(program_result *result, const char *name, bool before)
+static int compare_item(const char *name, bool directory, const program_item *item)
+{
+    return compare_items(name, directory, item->name, item->directory);
+}
+
+static void keep_item(program_result *result, const char *name, bool directory, bool before)
 {
     unsigned count = result->list.count;
-    char (*names)[PROGRAM_NAME_SIZE] = result->list.names;
+    program_item *items = result->list.items;
     if (count == PROGRAM_LIST_CAPACITY) {
         if (before) {
             result->list.previous = true;
-            if (compare_names(name, names[0]) < 0) return;
-            memmove(names, names + 1, (count - 1) * sizeof(*names));
+            if (compare_item(name, directory, &items[0]) < 0) return;
+            memmove(items, items + 1, (count - 1) * sizeof(*items));
         } else {
             result->list.next = true;
-            if (compare_names(name, names[count - 1]) > 0) return;
+            if (compare_item(name, directory, &items[count - 1]) > 0) return;
         }
         count--;
     }
     unsigned position = count;
-    while (position && compare_names(name, names[position - 1]) < 0) {
-        memcpy(names[position], names[position - 1], sizeof(*names));
+    while (position && compare_item(name, directory, &items[position - 1]) < 0) {
+        items[position] = items[position - 1];
         position--;
     }
-    strcpy(names[position], name);
+    items[position].directory = directory;
+    strcpy(items[position].name, name);
     result->list.count = count + 1;
 }
 
-static program_status list_files(const char *root, const program_request *request, program_result *result)
+static program_status list_files(const char *directory, const program_request *request, program_result *result)
 {
     bool anchored = request->name[0] != '\0';
-    if ((anchored && !file_name_valid(request->name)) || (request->before && !anchored))
+    if ((anchored && !(request->anchor_directory ? component_valid(request->name) : file_name_valid(request->name))) ||
+        (request->before && !anchored))
         return PROGRAM_FILE_CHANGED;
-    DIR *dir = opendir(root);
+    DIR *dir = opendir(directory);
     if (!dir)
         return PROGRAM_READ_ERROR;
 
@@ -87,13 +162,16 @@ static program_status list_files(const char *root, const program_request *reques
             result->list.truncated = true;
             break;
         }
-        if (entry->d_type != DT_REG || !file_name_valid(entry->d_name)) continue;
+        bool folder = entry->d_type == DT_DIR;
+        if (folder ? !component_valid(entry->d_name) :
+                     entry->d_type != DT_REG || !file_name_valid(entry->d_name))
+            continue;
         if (anchored) {
-            int order = compare_names(entry->d_name, request->name);
+            int order = compare_items(entry->d_name, folder, request->name, request->anchor_directory);
             if (request->before && order >= 0) { result->list.next = true; continue; }
             if (!request->before && order <= 0) { result->list.previous = true; continue; }
         }
-        keep_file(result, entry->d_name, request->before);
+        keep_item(result, entry->d_name, folder, request->before);
     }
     if (closedir(dir) != 0)
         status = PROGRAM_READ_ERROR;
@@ -132,11 +210,7 @@ static program_status read_preview(FILE *file, program_cursor cursor, program_re
 static bool file_stamp(const char *path, program_file_stamp *stamp)
 {
     struct stat info;
-#ifdef ESP_PLATFORM
-    if (stat(path, &info) != 0 || !S_ISREG(info.st_mode)) return false;
-#else
-    if (lstat(path, &info) != 0 || !S_ISREG(info.st_mode)) return false;
-#endif
+    if (!physical_stat(path, &info) || !S_ISREG(info.st_mode)) return false;
     if (info.st_size < 0 || info.st_size > INT32_MAX) return false;
     *stamp = (program_file_stamp){.size = (uint32_t)info.st_size, .modified = info.st_mtime};
     return true;
@@ -146,13 +220,13 @@ static bool same_stamp(program_file_stamp a, program_file_stamp b) {
     return a.size == b.size && a.modified == b.modified;
 }
 
-static program_status read_program(const char *root, const program_request *request, program_result *result)
+static program_status read_program(const char *directory, const program_request *request, program_result *result)
 {
     const char *name = request->name;
     if (!file_name_valid(name))
         return PROGRAM_FILE_CHANGED;
-    char path[192];
-    int length = snprintf(path, sizeof(path), "%s/%s", root, name);
+    char path[STORAGE_PATH_SIZE];
+    int length = snprintf(path, sizeof(path), "%s/%s", directory, name);
     if (length < 0 || (size_t)length >= sizeof(path))
         return PROGRAM_FILE_CHANGED;
 
@@ -191,6 +265,11 @@ static program_status read_program(const char *root, const program_request *requ
 void program_read_files(const char *root, const program_request *request, program_result *result)
 {
     *result = (program_result){.kind = request->kind};
-    result->status = request->kind == PROGRAM_LIST ? list_files(root, request, result) :
-                     read_program(root, request, result);
+    char directory[STORAGE_PATH_SIZE];
+    if (!resolve_directory(root, request->directory, directory)) {
+        result->status = PROGRAM_FILE_CHANGED;
+        return;
+    }
+    result->status = request->kind == PROGRAM_LIST ? list_files(directory, request, result) :
+                     read_program(directory, request, result);
 }
