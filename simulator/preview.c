@@ -565,6 +565,40 @@ static void ota_preview(lv_obj_t *original) {
     firmware_view_destroy(&view);assert(!view.panel && !view.confirm);ota_fixture=false;
     lv_screen_load(original);lv_obj_delete(screen);
 }
+static void device_readouts_preview(lv_obj_t *root) {
+    dashboard_create(DASHBOARD_DEVICE);
+    check_dashboard_layout(root);
+    model_t initial=dashboard_snapshot();
+    assert(initial.x_um==0 && initial.z_um==0 && initial.rpm==0 && initial.feed==0);
+    assert(has_label(root,tr(NULL,S_LOCAL_JOG)));
+    assert(has_label(root,"X · локально") && has_label(root,"Z · локально"));
+    assert(has_label(root,"+000.000") && has_label(root,tr(NULL,S_TELEMETRY_UNAVAILABLE)));
+    assert(!has_label(root,"36 °C") && !has_label(root,"24.1 В"));
+
+    dashboard_set_controller_link(true);
+    dashboard_set_device_time(1,UINT64_C(1798052400));
+    check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_LINK_UP)) && has_label(root,"24.12.2026"));
+    assert(has_label(root,tr(NULL,S_TELEMETRY_UNAVAILABLE)));
+    save_frame("device-no-telemetry");
+
+    press(root,S_X_PLUS);
+    press_text(root,"+");
+    assert(has_label(root,"+000.010") && has_label(root,"50"));
+    press(root,S_PROGRAM);
+    assert(has_label(root,"+000.010") && has_label(root,"X · локально"));
+    assert(has_label(root,tr(NULL,S_TELEMETRY_UNAVAILABLE)));
+    press(root,S_HOME);
+    press(root,S_STOP);
+    assert(dashboard_snapshot().mode==HOLD);
+    assert(dashboard_post_event(EV_NEW_SIM));
+    dashboard_update();
+    model_t restarted=dashboard_snapshot();
+    assert(restarted.mode==SIMULATION && restarted.x_um==0 && restarted.z_um==0 && restarted.rpm==0);
+    assert(!has_label(root,"1250") && !has_label(root,"180"));
+    check_dashboard_layout(root);
+}
+
 int main(int argc,char **argv) {
     assert(wifi_credentials_valid("bench","12345678"));
     assert(wifi_credentials_valid("open",""));
@@ -577,7 +611,8 @@ int main(int argc,char **argv) {
     assert(!wifi_credentials_valid("bench",long_password));
     long_password[63]=0;long_ssid[32]=0;
     assert(wifi_credentials_valid(long_ssid,long_password));
-    rgb565=argc==2 && !strcmp(argv[1],"--rgb565");
+    bool device_preview=argc==2 && !strcmp(argv[1],"--device-rgb565");
+    rgb565=device_preview || (argc==2 && !strcmp(argv[1],"--rgb565"));
     lv_init();
     /* Verify full RU alphabet, Ё/ё and required symbols are present in the real font. */
     lv_font_glyph_dsc_t g;
@@ -590,6 +625,10 @@ int main(int argc,char **argv) {
     lv_display_set_color_format(d,rgb565?LV_COLOR_FORMAT_RGB565:LV_COLOR_FORMAT_XRGB8888);
     lv_display_set_buffers(d,drawbuf,NULL,sizeof(drawbuf),LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d,flush);
+    if(device_preview) {
+        device_readouts_preview(lv_screen_active());
+        return 0;
+    }
     boot_view_create();check_dashboard_layout(lv_screen_active());save_frame("boot-start");
     assert(!boot_view_finish());
     boot_view_stage(BOOT_TOUCH);check_dashboard_layout(lv_screen_active());save_frame("boot-touch");
@@ -602,7 +641,7 @@ int main(int argc,char **argv) {
     boot_view_stage(BOOT_TOUCH);boot_view_stage(BOOT_NETWORK);boot_view_stage(BOOT_INTERFACE);
     boot_view_stage(BOOT_READY);check_dashboard_layout(lv_screen_active());save_frame("boot-ready");
     /* Match app_main: create the dashboard behind the splash, then remove it. */
-    dashboard_create();boot_view_stage(BOOT_READY);lv_refr_now(d);
+    dashboard_create(DASHBOARD_PREVIEW);boot_view_stage(BOOT_READY);lv_refr_now(d);
     assert(boot_view_finish());
     check_dashboard_layout(lv_screen_active());
     for(int i=0;i<10;i++) { lv_tick_inc(20); dashboard_update(); lv_timer_handler(); }
@@ -835,8 +874,7 @@ int main(int argc,char **argv) {
     dashboard_set_device_time(61,0);
     check_dashboard_layout(root);
     assert(has_label(root,"00:01") && has_label(root,tr(NULL,S_UPTIME)));
-    assert(has_label(root,tr(NULL,S_TELEMETRY_UNAVAILABLE)));
-    assert(!has_label(root,"--:--") && !has_label(root,"36 °C") && !has_label(root,"24.1 В"));
+    assert(!has_label(root,"--:--") && has_label(root,"36 °C") && has_label(root,"24.1 В"));
     dashboard_set_device_time(99u*3600u+59u*60u,0);
     assert(has_label(root,"99:59"));
     check_dashboard_layout(root);

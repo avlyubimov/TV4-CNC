@@ -1,7 +1,8 @@
 #pragma once
 #include "lvgl.h"
 #include <stdint.h>
-void dashboard_create(void);
+typedef enum { DASHBOARD_PREVIEW, DASHBOARD_DEVICE } dashboard_source;
+void dashboard_create(dashboard_source source);
 void dashboard_update(void);
 /* LVGL owner only. UTC zero shows monotonic uptime instead of a calendar. */
 void dashboard_set_device_time(uint64_t uptime_seconds,uint64_t utc_seconds);

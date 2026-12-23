@@ -221,7 +221,8 @@ int main(int argc,char **argv) {
             assert(!wifi_at_first_frame && !export_at_first_frame && !peak_wifi_overlap);
         }
         check_dashboard_layout(lv_screen_active());
-        assert(dashboard_snapshot().x_um==25430);
+        model_t initial=dashboard_snapshot();
+        assert(initial.x_um==0 && initial.z_um==0 && initial.rpm==0 && initial.feed==0);
         if(touch_mode()) {
             assert(reports>=1);
             if(!strcmp(mode,"touch-stale"))assert(stale_health>0 && stale_logs==1);
