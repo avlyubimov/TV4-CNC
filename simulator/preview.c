@@ -248,6 +248,7 @@ static void thread_reference_preview(lv_obj_t *root) {
     uint32_t children=lv_obj_get_child_count(root);
     press(root,S_THREADS);
     assert(dashboard_get_view()==VIEW_THREADS && lv_obj_get_child_count(root)==children+1);
+    assert(has_label(root,"M3") && has_label(root,"0,35"));
     assert(has_label(root,"M8") && has_label(root,"1 / 0,75") && has_label(root,"Страница 1 из 3"));
     const string_id controls[]={S_THREADS_METRIC,S_THREADS_UN,S_THREADS_PIPE,S_PREVIOUS,S_NEXT,S_THREADS_BACK};
     for(unsigned i=0;i<sizeof(controls)/sizeof(*controls);i++) {
@@ -787,8 +788,8 @@ int main(int argc,char **argv) {
     assert(dashboard_post_event(EV_NEW_SIM));
     dashboard_update();
     program_view_preview(root);
-    ota_preview(root);
     thread_reference_preview(root);
+    ota_preview(root);
     assert(has_label(root,"18:24") && has_label(root,"36 °C") && has_label(root,"24.1 В"));
     dashboard_set_device_uptime(61);
     check_dashboard_layout(root);
