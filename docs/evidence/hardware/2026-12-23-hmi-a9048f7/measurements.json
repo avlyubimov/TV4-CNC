@@ -31,6 +31,6 @@
   "ota1_preserved": true,
   "duplicate_write": false,
   "bootloader_partition_table_and_ota_data_preserved": true,
-  "display_clock_owner_confirmed": false,
+  "display_clock_owner_confirmed": true,
   "physical_microsd_verified": false
 }
