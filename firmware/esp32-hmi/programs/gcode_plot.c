@@ -1,20 +1,22 @@
 #include "gcode_plot.h"
 #include <ctype.h>
+#include <math.h>
 
 enum { BLOCK_BYTES = 160, SCALE = 1000000 };
 enum { AXIS_X = 1, AXIS_Z = 2 };
-typedef enum { MOTION_NONE, MOTION_RAPID, MOTION_LINEAR } motion_mode;
+typedef enum { MOTION_NONE, MOTION_RAPID, MOTION_LINEAR, MOTION_CW, MOTION_CCW } motion_mode;
+static const double turn = 6.28318530717958647692;
 typedef struct {
     motion_mode motion;
-    bool relative, inches;
+    bool relative, inches, absolute_center;
     unsigned known_axes;
     int32_t x, z;
 } plot_state;
 typedef struct {
-    int motion_code, distance_code, unit_code;
-    unsigned axes;
-    int64_t x_reals, z_reals;
-    bool stop, delimiter, has_word;
+    int motion_code, distance_code, unit_code, center_code;
+    unsigned axes, center_axes;
+    int64_t x_reals, z_reals, i_reals, k_reals, radius;
+    bool radius_set, stop, delimiter, has_word;
 } plot_block;
 
 static bool digit(char c) { return c >= '0' && c <= '9'; }
@@ -56,7 +58,7 @@ static gcode_plot_status modal(int *value, int code) {
 
 static gcode_plot_status g_word(plot_block *block, int code) {
     switch (code) {
-    case 0: case 1: case 80: return modal(&block->motion_code, code);
+    case 0: case 1: case 2: case 3: case 80: return modal(&block->motion_code, code);
     case 20: case 21: return modal(&block->unit_code, code);
     case 90: case 91: return modal(&block->distance_code, code);
     case 18: case 40: case 49: case 54: case 94: case 95: case 97: return GCODE_PLOT_OK;
@@ -73,7 +75,7 @@ static gcode_plot_status m_word(plot_block *block, int code) {
 }
 
 static gcode_plot_status parse_block(const char *p, plot_block *block) {
-    *block = (plot_block){.motion_code = -1, .distance_code = -1, .unit_code = -1};
+    *block = (plot_block){.motion_code = -1, .distance_code = -1, .unit_code = -1, .center_code = -1};
     unsigned seen = 0;
     while (*p) {
         if (space(*p)) { p++; continue; }
@@ -103,6 +105,9 @@ static gcode_plot_status parse_block(const char *p, plot_block *block) {
         switch (letter) {
         case 'X': block->axes |= AXIS_X; block->x_reals = value; break;
         case 'Z': block->axes |= AXIS_Z; block->z_reals = value; break;
+        case 'I': block->center_axes |= AXIS_X; block->i_reals = value; break;
+        case 'K': block->center_axes |= AXIS_Z; block->k_reals = value; break;
+        case 'R': block->radius_set = true; block->radius = value; break;
         case 'F': case 'S':
             if (value < 0) return GCODE_PLOT_INVALID;
             break;
@@ -110,6 +115,11 @@ static gcode_plot_status parse_block(const char *p, plot_block *block) {
             if (value < 0 || value % SCALE) return GCODE_PLOT_INVALID;
             break;
         case 'G': case 'M': {
+            if (letter == 'G' && (value == 90LL * SCALE + SCALE / 10 || value == 91LL * SCALE + SCALE / 10)) {
+                gcode_plot_status status = modal(&block->center_code, (int)(value / SCALE));
+                if (status != GCODE_PLOT_OK) return status;
+                break;
+            }
             if (value < 0 || value % SCALE) return GCODE_PLOT_UNSUPPORTED;
             int code = (int)(value / SCALE);
             gcode_plot_status status = letter == 'G' ? g_word(block, code) : m_word(block, code);
@@ -131,28 +141,99 @@ static bool coordinate(int64_t real, int32_t previous, bool relative, bool inche
     return true;
 }
 
+static gcode_plot_status append_point(gcode_plot *plot, int32_t x, int32_t z, bool rapid) {
+    if (plot->count && plot->points[plot->count-1].x_um == x &&
+        plot->points[plot->count-1].z_um == z) return GCODE_PLOT_OK;
+    if (plot->count == GCODE_PLOT_POINTS) return GCODE_PLOT_LIMIT;
+    plot->points[plot->count++] = (gcode_plot_point){x, z, rapid};
+    return GCODE_PLOT_OK;
+}
+
+static gcode_plot_status arc_center(const plot_block *block, const plot_state *start,
+                                    int32_t x, int32_t z, double *cx, double *cz) {
+    if (block->radius_set) {
+        if (block->center_axes || !block->axes) return GCODE_PLOT_INVALID;
+        int32_t specified;
+        if (!coordinate(block->radius, 0, false, start->inches, &specified)) return GCODE_PLOT_LIMIT;
+        double dx = (double)x - start->x, dz = (double)z - start->z;
+        double chord = hypot(dx, dz), radius = fabs((double)specified);
+        if (chord == 0 || chord > 2 * radius) return GCODE_PLOT_INVALID;
+        double offset = sqrt(radius * radius - chord * chord / 4);
+        if ((start->motion == MOTION_CW) != (specified < 0)) offset = -offset;
+        *cz = ((double)start->z + z) / 2 - dx * offset / chord;
+        *cx = ((double)start->x + x) / 2 + dz * offset / chord;
+    } else {
+        if (!block->center_axes || (start->absolute_center && block->center_axes != (AXIS_X | AXIS_Z)))
+            return GCODE_PLOT_INVALID;
+        int32_t i, k;
+        if (!coordinate(block->i_reals, start->x, !start->absolute_center, start->inches, &i) ||
+            !coordinate(block->k_reals, start->z, !start->absolute_center, start->inches, &k))
+            return GCODE_PLOT_LIMIT;
+        *cx = i;
+        *cz = k;
+    }
+    return GCODE_PLOT_OK;
+}
+
+static gcode_plot_status append_arc(const plot_block *block, const plot_state *start,
+                                    int32_t x, int32_t z, gcode_plot *plot) {
+    double cx, cz;
+    gcode_plot_status status = arc_center(block, start, x, z, &cx, &cz);
+    if (status != GCODE_PLOT_OK) return status;
+    double radius = hypot(start->x - cx, start->z - cz);
+    double mismatch = fabs(radius - hypot(x - cx, z - cz));
+    if (radius == 0 || mismatch > 500 || (mismatch > 5 && mismatch > radius / 1000))
+        return GCODE_PLOT_INVALID;
+
+    /* The preview has Z to the right and X up, as viewed from +Y. */
+    double angle = atan2(start->x - cx, start->z - cz);
+    double sweep = atan2(x - cx, z - cz) - angle;
+    if (sweep == 0 && (x != start->x || z != start->z)) return GCODE_PLOT_INVALID;
+    if (start->motion == MOTION_CW && sweep >= 0) sweep -= turn;
+    if (start->motion == MOTION_CCW && sweep <= 0) sweep += turn;
+    unsigned pieces = (unsigned)fmax(1, ceil(fabs(sweep) / (turn / 24) - 1e-9));
+    if (pieces > GCODE_PLOT_POINTS - plot->count) return GCODE_PLOT_LIMIT;
+    for (unsigned i = 1; i < pieces; i++) {
+        double position = angle + sweep * i / pieces;
+        double partial_x = cx + radius * sin(position), partial_z = cz + radius * cos(position);
+        if (partial_x < INT32_MIN || partial_x > INT32_MAX || partial_z < INT32_MIN || partial_z > INT32_MAX)
+            return GCODE_PLOT_LIMIT;
+        status = append_point(plot, (int32_t)llround(partial_x), (int32_t)llround(partial_z), false);
+        if (status != GCODE_PLOT_OK) return status;
+    }
+    return append_point(plot, x, z, false);
+}
+
 static gcode_plot_status apply_block(const plot_block *block, plot_state *state, gcode_plot *plot) {
     if (block->motion_code >= 0) {
-        state->motion = block->motion_code == 0 ? MOTION_RAPID :
-                        block->motion_code == 1 ? MOTION_LINEAR : MOTION_NONE;
+        static const motion_mode moves[] = {MOTION_RAPID, MOTION_LINEAR, MOTION_CW, MOTION_CCW};
+        state->motion = block->motion_code <= 3 ? moves[block->motion_code] : MOTION_NONE;
     }
     if (block->distance_code >= 0) state->relative = block->distance_code == 91;
     if (block->unit_code >= 0) state->inches = block->unit_code == 20;
-    if (!block->axes) return GCODE_PLOT_OK;
+    if (block->center_code >= 0) state->absolute_center = block->center_code == 90;
+    bool arc = state->motion == MOTION_CW || state->motion == MOTION_CCW;
+    bool center = block->center_axes || block->radius_set;
+    if (center && !arc) return GCODE_PLOT_INVALID;
+    if (!block->axes && !center) return GCODE_PLOT_OK;
     if (state->motion == MOTION_NONE || (state->relative && state->known_axes != (AXIS_X | AXIS_Z)))
         return GCODE_PLOT_UNSUPPORTED;
 
-    if ((block->axes & AXIS_X) && !coordinate(block->x_reals, state->x, state->relative, state->inches, &state->x))
+    int32_t x = state->x, z = state->z;
+    if ((block->axes & AXIS_X) && !coordinate(block->x_reals, state->x, state->relative, state->inches, &x))
         return GCODE_PLOT_LIMIT;
-    if ((block->axes & AXIS_Z) && !coordinate(block->z_reals, state->z, state->relative, state->inches, &state->z))
+    if ((block->axes & AXIS_Z) && !coordinate(block->z_reals, state->z, state->relative, state->inches, &z))
         return GCODE_PLOT_LIMIT;
+    gcode_plot_status status = GCODE_PLOT_OK;
+    if (arc) {
+        if (state->known_axes != (AXIS_X | AXIS_Z)) return GCODE_PLOT_UNSUPPORTED;
+        status = append_arc(block, state, x, z, plot);
+    }
+    state->x = x;
+    state->z = z;
     state->known_axes |= block->axes;
-    if (state->known_axes != (AXIS_X | AXIS_Z)) return GCODE_PLOT_OK;
-    if (plot->count && plot->points[plot->count-1].x_um == state->x &&
-        plot->points[plot->count-1].z_um == state->z) return GCODE_PLOT_OK;
-    if (plot->count == GCODE_PLOT_POINTS) return GCODE_PLOT_LIMIT;
-    plot->points[plot->count++] = (gcode_plot_point){state->x, state->z, state->motion == MOTION_RAPID};
-    return GCODE_PLOT_OK;
+    if (arc || state->known_axes != (AXIS_X | AXIS_Z)) return status;
+    return append_point(plot, x, z, state->motion == MOTION_RAPID);
 }
 
 void gcode_plot_read(FILE *file, gcode_plot *plot) {

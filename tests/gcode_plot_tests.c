@@ -27,7 +27,7 @@ int main(void) {
     assert(plot.points[0].x_um == 25400 && plot.points[0].z_um == 12700);
     assert(plot.points[1].x_um == 25399 && plot.points[2].z_um == 12701);
 
-    plot = read_text("G0 X0 Z0\nG1 Z1\nG2 Z2 R1\n");
+    plot = read_text("G0 X0 Z0\nG1 Z1\nG81 Z2 R1\n");
     assert(plot.status == GCODE_PLOT_UNSUPPORTED && plot.line == 3 && plot.count == 0);
     plot = read_text("G90 G91 G0 X0 Z0\n");
     assert(plot.status == GCODE_PLOT_INVALID && plot.line == 1 && plot.count == 0);
@@ -51,6 +51,37 @@ int main(void) {
     assert(plot.status == GCODE_PLOT_INVALID && plot.line == 2);
     plot = read_text("%\nG0 X0 Z0\nG1 X12.375\n%\nG2 X10\n");
     assert(plot.status == GCODE_PLOT_OK && plot.count == 2);
+
+    plot = read_text("G18 G90 G0 X0 Z10\nG3 X10 Z0 K-10 F0.15\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 7);
+    assert(plot.points[3].x_um == 7071 && plot.points[3].z_um == 7071);
+    assert(plot.points[6].x_um == 10000 && plot.points[6].z_um == 0 && !plot.points[6].rapid);
+
+    plot = read_text("G0 X0 Z10\nG2 X10 Z0 R10\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 7);
+    assert(plot.points[3].x_um == 2929 && plot.points[3].z_um == 2929);
+    plot = read_text("G0 X0 Z10\nG3 X10 Z0 R-10\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 19);
+    assert(plot.points[9].x_um == 17071 && plot.points[9].z_um == 17071);
+
+    plot = read_text("G0 X0 Z10\nG90.1 G2 I0 K0\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 25);
+    assert(plot.points[6].x_um == -10000 && plot.points[6].z_um == 0);
+    assert(plot.points[24].x_um == 0 && plot.points[24].z_um == 10000);
+    plot = read_text("G0 X0 Z10\nG91.1 G91 G3 X10 Z-10 K-10\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 7);
+    assert(plot.points[6].x_um == 10000 && plot.points[6].z_um == 0);
+
+    plot = read_text("G0 X0 Z10\nG3 X10 Z0 R1\n");
+    assert(plot.status == GCODE_PLOT_INVALID && plot.line == 2 && plot.count == 0);
+    plot = read_text("G0 X0 Z10\nG3 X10 Z0 R10 K-10\n");
+    assert(plot.status == GCODE_PLOT_INVALID && plot.line == 2 && plot.count == 0);
+    plot = read_text("G0 X0 Z10\nG3 X10 Z0 I.1 K-10\n");
+    assert(plot.status == GCODE_PLOT_INVALID && plot.line == 2 && plot.count == 0);
+    plot = read_text("G0 X0 Z10\nG90.1 G2 K0\n");
+    assert(plot.status == GCODE_PLOT_INVALID && plot.line == 2 && plot.count == 0);
+    plot = read_text("G2 X1 Z2 R3\n");
+    assert(plot.status == GCODE_PLOT_UNSUPPORTED && plot.line == 1 && plot.count == 0);
 
     FILE *file = tmpfile();
     assert(file);
