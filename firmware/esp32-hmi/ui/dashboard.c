@@ -12,7 +12,6 @@
 #include "esp_system.h"
 #endif
 LV_FONT_DECLARE(tv4_ru_20);
-LV_FONT_DECLARE(tv4_digits_36);
 LV_FONT_DECLARE(tv4_digits_32);
 static model_t model, rendered;
 static diagnostics_t diagnostics;
@@ -66,32 +65,20 @@ static event_t zero_action;
 static lv_obj_t *status, *x_value, *z_value;
 static lv_obj_t *can_badge, *controller_link;
 static bool controller_online, wifi_online;
-static lv_obj_t *increments[4], *rpm_value, *speed_value, *rpm_set_value, *feed_rev_value, *rpm_arc;
+static lv_obj_t *increments[4], *rpm_value, *speed_value, *feed_rev_value;
 LV_FONT_DECLARE(tv4_ru_14);
 LV_FONT_DECLARE(tv4_ru_12);
 LV_FONT_DECLARE(tv4_button_12);
 LV_FONT_DECLARE(tv4_bold_24);
-LV_IMAGE_DECLARE(tv4_lathe);
 LV_IMAGE_DECLARE(tv4_icon_home);
 LV_IMAGE_DECLARE(tv4_icon_code);
 LV_IMAGE_DECLARE(tv4_icon_tool);
 LV_IMAGE_DECLARE(tv4_icon_sliders);
 LV_IMAGE_DECLARE(tv4_icon_pulse);
 LV_IMAGE_DECLARE(tv4_icon_file);
-LV_IMAGE_DECLARE(tv4_icon_hand);
 LV_IMAGE_DECLARE(tv4_icon_layers);
-LV_IMAGE_DECLARE(tv4_icon_target);
-LV_IMAGE_DECLARE(tv4_icon_reset);
 LV_IMAGE_DECLARE(tv4_icon_wifi);
-LV_IMAGE_DECLARE(tv4_icon_gear);
-LV_IMAGE_DECLARE(tv4_icon_gauge);
-LV_IMAGE_DECLARE(tv4_icon_spindle);
-LV_IMAGE_DECLARE(tv4_icon_wave);
-LV_IMAGE_DECLARE(tv4_icon_thermo);
-LV_IMAGE_DECLARE(tv4_icon_bolt);
-LV_IMAGE_DECLARE(tv4_icon_check);
 LV_IMAGE_DECLARE(tv4_icon_alert);
-LV_IMAGE_DECLARE(tv4_icon_insert);
 /* Only the LVGL owner consumes this bounded queue; callbacks never perform I/O. */
 static event_t queue[8];
 static unsigned read_pos, write_pos, used;
@@ -183,11 +170,6 @@ static lv_obj_t *button(lv_obj_t *root,string_id id,int e,int x,int y,int w,int 
     if(e>=0) lv_obj_add_event_cb(b,click,LV_EVENT_CLICKED,(void *)(uintptr_t)e);
     else lv_obj_remove_flag(b,LV_OBJ_FLAG_CLICKABLE);
     return b;
-}
-static lv_obj_t *icon_button(lv_obj_t *p,string_id id,const lv_image_dsc_t *img,int x,int y,int w,int h,int e) {
-    lv_obj_t *b=button(p,id,e,x,y,w,h,false);
-    lv_obj_t *t=lv_obj_get_child(b,0); lv_obj_align(t,LV_ALIGN_BOTTOM_MID,0,-4);
-    icon(b,img,w/2-10,5,20);return b;
 }
 static void update_zero_dialog(void) {
     if(zero_close || view!=VIEW_HOME || model.mode!=SIMULATION || model.connected) {
@@ -651,6 +633,111 @@ static void refresh_journal(void) {
         }
     }
 }
+static void create_readouts(lv_obj_t *root) {
+    panel(root,3,3,78,48,0x152431);
+    lv_obj_t *logo=label(root,"TV4",11,3,66);
+    lv_obj_set_style_text_font(logo,&tv4_bold_24,0);
+    muted(label(root,"CNC",48,35,27));
+
+    for(unsigned i=0;i<2;i++) {
+        lv_obj_t *card=panel(root,89+(int)i*212,3,206,48,0x142633);
+        lv_obj_t *axis=label(card,tr(NULL,i?S_Z:S_X),10,3,18);
+        lv_obj_set_style_text_color(axis,lv_color_hex(0x72c9ff),0);
+        muted(label(card,"мм",168,3,26));
+        lv_obj_t *value=label(card,"",5,19,196);
+        lv_obj_set_style_text_align(value,LV_TEXT_ALIGN_CENTER,0);
+        lv_obj_set_style_text_font(value,&tv4_digits_32,0);
+        if(i) z_value=value; else x_value=value;
+    }
+    const string_id units[]={S_RPM_UNIT,S_FEED_UNIT};
+    for(unsigned i=0;i<2;i++) {
+        lv_obj_t *card=panel(root,513+(int)i*98,3,92,48,0x142633);
+        lv_obj_t *caption=label(card,"",7,3,82);
+        lv_label_set_text_fmt(caption,"%c · %s",i?'F':'S',tr(NULL,units[i]));
+        muted(caption);
+        lv_obj_t *value=label(card,"",7,19,81);
+        lv_obj_set_style_text_font(value,&tv4_ru_20,0);
+        if(i) speed_value=value; else rpm_value=value;
+    }
+    lv_obj_t *wifi=button(root,S_BOOT_STEP_NETWORK,-1,709,3,85,48,false);
+    lv_obj_align(lv_obj_get_child(wifi,0),LV_ALIGN_RIGHT_MID,-7,0);
+    icon(wifi,&tv4_icon_wifi,8,13,22);
+    wifi_view_set_indicator(lv_obj_get_child(wifi,-1));
+    lv_obj_add_flag(wifi,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(wifi,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_WIFI);
+}
+
+static void create_manual_controls(lv_obj_t *root) {
+    lv_obj_t *jog=panel(root,89,56,395,237,0x172631);
+    lv_obj_t *heading=label(jog,tr(NULL,S_JOG),14,12,365);
+    lv_obj_set_style_text_font(heading,&tv4_ru_20,0);
+    const string_id directions[]={S_X_MINUS,S_X_PLUS,S_Z_MINUS,S_Z_PLUS};
+    const event_t moves[]={EV_X_MINUS,EV_STEP,EV_Z_MINUS,EV_Z_PLUS};
+    for(unsigned i=0;i<4;i++) {
+        lv_obj_t *b=button(jog,directions[i],moves[i],13+(int)(i%2)*188,48+(int)(i/2)*92,181,83,false);
+        lv_obj_set_style_text_font(b,&tv4_bold_24,0);
+        lv_obj_set_style_text_color(b,lv_color_hex(0xc3e9ff),0);
+        lv_obj_set_style_border_color(b,lv_color_hex(0x367fa6),0);
+    }
+    lv_obj_t *steps=panel(root,89,302,395,101,0x172631);
+    muted(label(steps,tr(NULL,S_INCREMENT),14,12,365));
+    const string_id increments_labels[]={S_INC_1,S_INC_10,S_INC_100,S_INC_1000};
+    for(unsigned i=0;i<4;i++) {
+        increments[i]=button(steps,increments_labels[i],EV_INC_1+(int)i,13+(int)i*94,36,87,51,i==1);
+        lv_obj_set_style_text_font(increments[i],&tv4_ru_14,0);
+    }
+
+    lv_obj_t *coordinates=panel(root,494,56,300,142,0x172631);
+    heading=label(coordinates,tr(NULL,S_J_FRAME),14,10,272);
+    lv_obj_set_style_text_font(heading,&tv4_ru_14,0);
+    frame_control=button(coordinates,S_MACHINE_TAG,EV_FRAME_TOGGLE,13,34,134,48,false);
+    zero_all_button=button(coordinates,S_WORK_ZERO,-1,154,34,133,48,false);
+    lv_obj_add_flag(zero_all_button,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(zero_all_button,request_zero,LV_EVENT_CLICKED,(void *)(uintptr_t)EV_ZERO_WORK_ALL);
+    const string_id zero_labels[]={S_J_ZERO_X,S_J_ZERO_Z};
+    const event_t zeros[]={EV_ZERO_WORK_X,EV_ZERO_WORK_Z};
+    for(unsigned i=0;i<2;i++) {
+        zero_targets[i]=button(coordinates,zero_labels[i],-1,13+(int)i*141,87,133,45,false);
+        lv_obj_add_flag(zero_targets[i],LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(zero_targets[i],request_zero,LV_EVENT_CLICKED,(void *)(uintptr_t)zeros[i]);
+    }
+
+    lv_obj_t *rates=panel(root,494,207,300,120,0x172631);
+    muted(label(rates,tr(NULL,S_OVERRIDE),14,8,214));
+    override_value=label(rates,"100%",238,8,47);
+    lv_obj_set_style_text_align(override_value,LV_TEXT_ALIGN_RIGHT,0);
+    override_slider=lv_slider_create(rates);
+    lv_obj_set_pos(override_slider,17,40);
+    lv_obj_set_size(override_slider,267,10);
+    lv_slider_set_range(override_slider,0,150);
+    lv_slider_set_value(override_slider,100,LV_ANIM_OFF);
+    lv_obj_set_ext_click_area(override_slider,17);
+    lv_obj_add_event_cb(override_slider,override_changed,LV_EVENT_VALUE_CHANGED,NULL);
+    lv_obj_set_style_bg_color(override_slider,lv_color_hex(0x009dff),LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(override_slider,lv_color_hex(0x49b8ff),LV_PART_KNOB);
+    lv_obj_set_style_pad_all(override_slider,5,LV_PART_KNOB);
+    feed_rev_value=label(rates,"",14,64,69);
+    lv_obj_set_style_text_font(feed_rev_value,&tv4_ru_14,0);
+    muted(label(rates,tr(NULL,S_MM_REV),91,66,68));
+    muted(label(rates,tr(NULL,S_SPINDLE_SET),14,94,146));
+    lv_obj_t *minus=button(rates,S_X_MINUS,EV_RPM_MINUS,178,65,51,47,false);
+    lv_obj_t *plus=button(rates,S_X_PLUS,EV_RPM_PLUS,236,65,51,47,false);
+    lv_label_set_text(lv_obj_get_child(minus,0),"−");
+    lv_label_set_text(lv_obj_get_child(plus,0),"+");
+    lv_obj_set_style_text_font(minus,&tv4_ru_20,0);
+    lv_obj_set_style_text_font(plus,&tv4_ru_20,0);
+
+    lv_obj_t *tool=panel(root,494,336,300,67,0x172631);
+    home_tool_id=label(tool,"",14,6,47);
+    lv_obj_set_style_text_font(home_tool_id,&tv4_ru_14,0);
+    home_tool_code=label(tool,"",64,8,106);muted(home_tool_code);
+    home_tool_name=label(tool,"",14,26,156);
+    muted(label(tool,"R",14,46,14));
+    home_tool_radius=label(tool,"",31,46,85);
+    muted(label(tool,"мм",117,46,40));
+    button(tool,S_RESET,EV_ACK,180,10,107,47,false);
+}
+
 void dashboard_create(void) {
     threads_panel=NULL;threads_group=threads_page=0;threads_dirty=false;
     settings_panel=NULL;firmware_view=(firmware_view_t){0};firmware_info_reset(&firmware_info);
@@ -668,45 +755,14 @@ void dashboard_create(void) {
     lv_obj_set_style_bg_color(s,lv_color_hex(0x03080c),0);
     lv_obj_set_style_text_color(s,lv_color_hex(0xffffff),0);
     lv_obj_set_style_text_font(s,&tv4_ru_12,0);
-    panel(s,0,0,800,46,0x24323f);
-    lv_obj_t *logo=label(s,"TV4",22,1,57);
-    lv_obj_set_style_text_font(logo,&tv4_bold_24,0);
-    lv_obj_t *cnc=label(s,"CNC",80,4,57);
-    lv_obj_set_style_text_font(cnc,&tv4_ru_20,0);
-    lv_obj_set_style_text_color(cnc,lv_color_hex(0x009fff),0);
-    muted(label(s,tr(0,S_LATHE),25,31,116));
-    status=label(s,"",134,16,72);
-    lv_obj_set_style_text_color(status,lv_color_hex(0xffcb61),0);
-    line(s,207,8,1,29);
-    lv_obj_t *tab=button(s,S_MANUAL_JOG,-1,220,6,124,34,true);
-    icon(tab,&tv4_icon_hand,9,6,22);
-    lv_obj_align(lv_obj_get_child(tab,0),LV_ALIGN_RIGHT_MID,-6,0);
-    tab=button(s,S_PROGRAM,-1,350,6,124,34,false);
-    lv_obj_add_flag(tab,LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(tab,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_PROGRAM);
-    icon(tab,&tv4_icon_code,9,7,20);
-    lv_obj_align(lv_obj_get_child(tab,0),LV_ALIGN_RIGHT_MID,-9,0);
-    frame_control=button(s,S_MACHINE_TAG,EV_FRAME_TOGGLE,480,6,98,34,false);
-    line(s,590,8,1,29);
-    displayed_uptime_minutes=UINT64_MAX;
-    panel_clock=label(s,"18:24",603,5,66);
-    lv_obj_set_style_text_font(panel_clock,&tv4_ru_14,0);
-    clock_caption=label(s,tr(0,S_DATE),603,26,78);muted(clock_caption);
-    icon(s,&tv4_icon_wifi,685,15,20);
-    lv_obj_t *wifi_icon=lv_obj_get_child(s,-1);wifi_view_set_indicator(wifi_icon);
-    lv_obj_add_flag(wifi_icon,LV_OBJ_FLAG_CLICKABLE);lv_obj_set_ext_click_area(wifi_icon,10);
-    lv_obj_add_event_cb(wifi_icon,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_WIFI);
-    lv_obj_t *can=panel(s,711,8,37,30,0x0b231c);
-    can_badge=label(can,"CAN",5,8,32);muted(can_badge);
-    lv_obj_t *gear=panel(s,760,7,32,32,0x23303c); icon(gear,&tv4_icon_gear,5,5,22);
-    lv_obj_add_flag(gear,LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(gear,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_SETTINGS);
-    panel(s,0,48,79,355,0x121e28);
+    create_readouts(s);
+    panel(s,3,55,78,348,0x142330);
+    line(s,12,228,60,1);
     string_id nav[]={S_HOME,S_PROGRAM,S_TOOLS,S_SETTINGS,S_DIAG,S_LOG};
     const lv_image_dsc_t *icons[]={&tv4_icon_home,&tv4_icon_code,&tv4_icon_tool,&tv4_icon_sliders,&tv4_icon_pulse,&tv4_icon_file};
     for(unsigned i=0;i<6;i++) {
-        int y=60+(int)i*56;
-        lv_obj_t *n=button(s,nav[i],-1,2,y,75,51,i==0); navigation[i]=n;
+        int y=58+(int)i*57+(i>=3?4:0);
+        lv_obj_t *n=button(s,nav[i],-1,4,y,77,54,i==0); navigation[i]=n;
         lv_obj_set_style_text_font(n,&tv4_ru_12,0);
         lv_obj_set_style_bg_color(n,lv_color_hex(0x003b66),0);
         lv_obj_set_style_border_color(n,lv_color_hex(0x00c8ff),0);
@@ -722,125 +778,39 @@ void dashboard_create(void) {
         }
     }
     unsigned home_start=lv_obj_get_child_count(s);
-    for(int i=0;i<2;i++) {
-        lv_obj_t *p=panel(s,89,56+i*66,343,59,0x14212b);
-        lv_obj_t *accent=panel(p,0,0,3,59,0x00b8fa); lv_obj_set_style_radius(accent,0,0);
-        lv_obj_t *axis=label(p,tr(0,i?S_Z:S_X),20,4,44);
-        lv_obj_set_style_text_font(axis,&tv4_digits_36,0);
-        lv_obj_set_style_text_color(axis,lv_color_hex(0x62bdff),0);
-        muted(label(p,"мм",23,43,30));
-        lv_obj_t *v=label(p,"",73,6,202);
-        lv_obj_set_style_text_font(v,&tv4_digits_36,0);
-        lv_obj_set_style_text_align(v,LV_TEXT_ALIGN_RIGHT,0);
-        if(i) z_value=v; else x_value=v;
-        lv_obj_t *target=panel(p,296,11,36,36,0x1d2b36);zero_targets[i]=target;
-        icon(target,&tv4_icon_target,7,7,22);lv_obj_add_flag(target,LV_OBJ_FLAG_CLICKABLE);lv_obj_set_ext_click_area(target,6);
-        lv_obj_add_event_cb(target,request_zero,LV_EVENT_CLICKED,(void *)(uintptr_t)(i?EV_ZERO_WORK_Z:EV_ZERO_WORK_X));
-    }
-    /* Three metric cards share an 8 px gutter and separate text/indicator lanes. */
-    lv_obj_t *p=panel(s,89,188,142,66,0x17262f);
-    icon(p,&tv4_icon_spindle,8,6,16); muted(label(p,tr(0,S_SPINDLE_SHORT),30,6,66));
-    rpm_value=label(p,"",12,28,70); lv_obj_set_style_text_font(rpm_value,&tv4_bold_24,0);
-    muted(label(p,tr(0,S_RPM_UNIT),88,43,48));
-    lv_obj_t *arc=lv_arc_create(p); rpm_arc=arc; lv_obj_set_pos(arc,99,6); lv_obj_set_size(arc,35,35);
-    lv_arc_set_bg_angles(arc,205,335); lv_arc_set_range(arc,0,100); lv_arc_set_value(arc,72);
-    lv_obj_set_style_arc_width(arc,5,LV_PART_MAIN); lv_obj_set_style_arc_width(arc,5,LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(arc,lv_color_hex(0x41e82f),LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(arc,lv_color_hex(0x3c4b59),LV_PART_MAIN);
-    lv_obj_remove_style(arc,NULL,LV_PART_KNOB); lv_obj_remove_flag(arc,LV_OBJ_FLAG_CLICKABLE);
-    p=panel(s,239,188,94,66,0x17262f); icon(p,&tv4_icon_wave,8,6,16);
-    muted(label(p,tr(0,S_FEED_REV),30,6,56));
-    lv_obj_t *v=label(p,"0.150",10,23,74); feed_rev_value=v; lv_obj_set_style_text_font(v,&tv4_ru_20,0);
-    muted(label(p,tr(0,S_MM_REV),10,48,74));
-    p=panel(s,341,188,91,66,0x17262f); icon(p,&tv4_icon_gauge,8,6,16);
-    muted(label(p,tr(0,S_SPEED),30,6,56));
-    speed_value=label(p,"",10,23,71); lv_obj_set_style_text_font(speed_value,&tv4_ru_20,0);
-    muted(label(p,tr(0,S_FEED_UNIT),10,48,71));
-    p=panel(s,444,56,350,198,0x14212b);
-    lv_obj_t *photo=lv_image_create(p); lv_image_set_src(photo,&tv4_lathe); lv_obj_set_pos(photo,1,1);
-    lv_obj_set_style_radius(p,9,0); lv_obj_set_style_clip_corner(p,true,0);
-    lv_obj_t *tool=panel(p,198,3,149,192,0x15222c);
-    icon(tool,&tv4_icon_tool,13,12,18); icon(tool,&tv4_icon_insert,112,13,24);
-    v=label(tool,"",42,12,56);home_tool_id=v; lv_obj_set_style_text_font(v,&tv4_ru_20,0);
-    home_tool_name=label(tool,"",13,39,131); home_tool_code=label(tool,"",13,54,130);muted(home_tool_code);
-    line(tool,12,73,124,1);
-    const char *marks[]={"Ø","↔","R"}; const char *dims[]={"32.000", "0.200", "0.400"};
-    for(int i=0;i<3;i++) {
-        label(tool,marks[i],16,81+i*25,22);
-        v=label(tool,dims[i],45,79+i*25,63);if(i==2)home_tool_radius=v; lv_obj_set_style_text_font(v,&tv4_ru_14,0);
-        muted(label(tool,"мм",111,82+i*25,30)); line(tool,12,97+i*25,124,1);
-    }
-    lv_obj_t *layers=panel(tool,115,157,24,24,0x172630);icon(layers,&tv4_icon_layers,4,4,16);
-    panel(s,89,264,705,139,0x17252e);
-    button(s,S_JOG_TAB,-1,101,272,74,28,true);
-    button(s,S_STEP_TAB,-1,179,272,73,28,false);
-    button(s,S_CONTINUOUS,-1,256,272,91,28,false);
-    string_id inc[]={S_INC_1,S_INC_10,S_INC_100,S_INC_1000};
-    for(int i=0;i<4;i++) {
-        increments[i]=button(s,inc[i],EV_INC_1+i,101+i*54,308,51,28,i==1);
-        lv_obj_set_ext_click_area(increments[i],10);
-    }
-    muted(label(s,"мм",326,315,25)); line(s,358,276,1,60);
-    icon(s,&tv4_icon_gauge,373,277,18); label(s,tr(0,S_OVERRIDE),399,278,139);
-    override_value=label(s,"100%",547,278,46);
-    lv_obj_t *slider=lv_slider_create(s); override_slider=slider; lv_obj_set_pos(slider,377,321); lv_obj_set_size(slider,204,8);
-    lv_slider_set_range(slider,0,150); lv_slider_set_value(slider,100,LV_ANIM_OFF); lv_obj_add_flag(slider,LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(slider,12);
-    lv_obj_add_event_cb(slider,override_changed,LV_EVENT_VALUE_CHANGED,NULL);
-    lv_obj_set_style_bg_color(slider,lv_color_hex(0x009dff),LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(slider,lv_color_hex(0x49b8ff),LV_PART_KNOB);
-    lv_obj_set_style_pad_all(slider,5,LV_PART_KNOB);
-    line(s,603,276,1,60);
-    icon(s,&tv4_icon_gauge,616,277,18); label(s,tr(0,S_SPINDLE_SET),642,278,136);
-    v=label(s,"1250",616,307,54); rpm_set_value=v; lv_obj_set_style_text_font(v,&tv4_ru_20,0);
-    muted(label(s,tr(0,S_RPM_UNIT),676,315,40));
-    lv_obj_t *minus=button(s,S_X_MINUS,EV_RPM_MINUS,724,306,26,30,false);
-    lv_label_set_text(lv_obj_get_child(minus,0),"−");
-    lv_obj_t *plus=button(s,S_X_PLUS,EV_RPM_PLUS,758,306,26,30,false);
-    lv_label_set_text(lv_obj_get_child(plus,0),"+");
-    line(s,101,343,681,1);
-    string_id jog[]={S_X_MINUS,S_X_PLUS,S_Z_MINUS,S_Z_PLUS};
-    event_t events[]={EV_X_MINUS,EV_STEP,EV_Z_MINUS,EV_Z_PLUS};
-    int xpos[]={100,181,287,370};
-    for(int i=0;i<4;i++) {
-        lv_obj_t *b=button(s,jog[i],events[i],xpos[i],351,75,44,false);
-        lv_obj_set_style_text_font(b,&tv4_bold_24,0);
-        lv_obj_set_style_text_color(b,lv_color_hex(0xb4e2ff),0);
-        lv_obj_set_style_border_color(b,lv_color_hex(0x009cff),0);
-        lv_obj_set_style_border_width(b,2,0);
-    }
-    line(s,270,352,1,42);line(s,459,352,1,42);
-    icon_button(s,S_ZERO,&tv4_icon_target,472,347,95,48,-1);
-    zero_all_button=icon_button(s,S_WORK_ZERO,&tv4_icon_target,575,347,103,48,-1);
-    lv_obj_add_flag(zero_all_button,LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(zero_all_button,request_zero,LV_EVENT_CLICKED,(void *)(uintptr_t)EV_ZERO_WORK_ALL);
-    icon_button(s,S_RESET,&tv4_icon_reset,687,347,99,48,EV_ACK);
+    create_manual_controls(s);
     for(unsigned i=home_start;i<lv_obj_get_child_count(s);i++) {
         if(home_count<96) home_objects[home_count++]=lv_obj_get_child(s,i);
     }
     create_views(s);
-    panel(s,5,415,594,44,0x172630);
-    /* These footer readouts are explicitly sample values under SIMULATION. */
-    icon(s,&tv4_icon_alert,14,429,19);
-    label(s,tr(0,S_CONTROLLER),39,433,85);
-    controller_link=label(s,tr(0,S_OFF),126,433,77);muted(controller_link);
-    controller_online=false;line(s,208,428,1,23);
-    icon(s,&tv4_icon_thermo,224,429,18); muted(label(s,tr(0,S_TEMPERATURE),250,433,82));
-    temperature=label(s,"36 °C",340,433,52);line(s,400,427,1,23);
-    icon(s,&tv4_icon_bolt,416,429,17); muted(label(s,tr(0,S_VOLTAGE),441,433,80));
-    voltage=label(s,"24.1 В",533,433,60);
+    panel(s,5,413,594,44,0x172630);
+    muted(label(s,tr(NULL,S_CONTROLLER),18,417,115));
+    controller_link=label(s,tr(NULL,S_OFF),18,434,112);muted(controller_link);
+    can_badge=label(s,"CAN",132,434,36);muted(can_badge);
+    controller_online=false;line(s,174,420,1,29);
+    muted(label(s,tr(NULL,S_TEMPERATURE),189,417,110));
+    temperature=label(s,"36 °C",189,434,105);
+    lv_obj_set_style_text_font(temperature,&tv4_ru_14,0);
+    line(s,312,420,1,29);
+    muted(label(s,tr(NULL,S_VOLTAGE),326,417,104));
+    voltage=label(s,"24.1 В",326,434,102);
+    lv_obj_set_style_text_font(voltage,&tv4_ru_14,0);
+    line(s,432,420,1,29);
+    displayed_uptime_minutes=UINT64_MAX;
+    clock_caption=label(s,tr(NULL,S_DATE),448,417,140);muted(clock_caption);
+    panel_clock=label(s,"18:24",448,433,140);
+    lv_obj_set_style_text_font(panel_clock,&tv4_ru_14,0);
     /* Hazard stripes are decorative; a screen STOP is never a safety E-stop. */
     lv_obj_t *hazard=panel(s,607,413,187,49,0xdec028);
     lv_obj_set_style_bg_grad_color(hazard,lv_color_hex(0xb6900a),0);
     for(int i=0;i<2;i++) for(int j=0;j<4;j++) line(s,609+i*179,414+j*12,5,7);
     lv_obj_t *stop=button(s,S_STOP,EV_STOP,619,413,163,49,false);
     icon(stop,&tv4_icon_alert,10,5,23);
-    v=lv_obj_get_child(stop,0); lv_obj_set_style_text_font(v,&tv4_ru_20,0); lv_obj_align(v,LV_ALIGN_TOP_MID,14,3);
+    lv_obj_t *v=lv_obj_get_child(stop,0); lv_obj_set_style_text_font(v,&tv4_ru_20,0); lv_obj_align(v,LV_ALIGN_TOP_MID,14,3);
     v=label(stop,tr(0,S_STOP_NOTE),6,31,153);lv_obj_set_style_text_align(v,LV_TEXT_ALIGN_CENTER,0);
-    coordinate_frame=label(s,"",91,465,340);muted(coordinate_frame);
-    lv_obj_add_flag(coordinate_frame,LV_OBJ_FLAG_CLICKABLE);lv_obj_set_ext_click_area(coordinate_frame,5);
-    lv_obj_add_event_cb(coordinate_frame,click,LV_EVENT_CLICKED,(void *)(uintptr_t)EV_FRAME_TOGGLE);
-    v=label(s,tr(0,S_SIM),470,465,126); lv_obj_set_style_text_color(v,lv_color_hex(0xffcb61),0);
+    coordinate_frame=label(s,"",12,463,355);muted(coordinate_frame);
+    status=label(s,"",383,463,212);
+    lv_obj_set_style_text_color(status,lv_color_hex(0xffcb61),0);
     frames=0; log_ms=lv_tick_get();
     lv_display_add_event_cb(lv_display_get_default(),render_event,LV_EVENT_ALL,NULL);
     dashboard_update();
@@ -968,16 +938,10 @@ void dashboard_update(void) {
         lv_obj_set_style_opa(o,zero_allowed?LV_OPA_COVER:LV_OPA_40,0);
     }
     long x=model_display_x(&model), z=model_display_z(&model);
-    bool wide=x<=-1000000 || x>=1000000 || z<=-1000000 || z>=1000000;
-    lv_obj_set_style_text_font(x_value,wide?&tv4_digits_32:&tv4_digits_36,0);
-    lv_obj_set_style_text_font(z_value,wide?&tv4_digits_32:&tv4_digits_36,0);
-    lv_obj_set_y(x_value,wide?10:6);lv_obj_set_y(z_value,wide?10:6);
     lv_label_set_text_fmt(x_value,"%s%03ld.%03ld", x<0?"-":"+", (x<0?-x:x)/1000, (x<0?-x:x)%1000);
     lv_label_set_text_fmt(z_value,"%s%03ld.%03ld", z<0?"-":"+", (z<0?-z:z)/1000, (z<0?-z:z)%1000);
-    lv_arc_set_value(rpm_arc,model.rpm?72:0);
     lv_label_set_text_fmt(rpm_value,"%u",model.rpm);
     lv_label_set_text_fmt(speed_value,"%u",model.feed);
-    lv_label_set_text_fmt(rpm_set_value,"%u",model.rpm);
     unsigned feed_per_rev=model.rpm?(unsigned)model.feed*1000u/model.rpm:0;
     lv_label_set_text_fmt(feed_rev_value,"%u.%03u",feed_per_rev/1000,feed_per_rev%1000);
     lv_label_set_text_fmt(override_value,"%u%%",model.feed_override);

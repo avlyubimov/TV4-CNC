@@ -586,11 +586,24 @@ int main(int argc,char **argv) {
     lv_obj_t *root=lv_screen_active();
     press_text(root,"+"); assert(dashboard_snapshot().rpm==1300);
     press_text(root,"−"); assert(dashboard_snapshot().rpm==1250);
-    lv_obj_t *override=NULL;
-    for(unsigned i=0;i<lv_obj_get_child_count(root);i++) {
-        lv_obj_t *child=lv_obj_get_child(root,i);
-        if(lv_obj_check_type(child,&lv_slider_class)) override=child;
+    const string_id controls[]={S_X_MINUS,S_X_PLUS,S_Z_MINUS,S_Z_PLUS,S_INC_1,S_INC_10,S_INC_100,
+        S_INC_1000,S_J_ZERO_X,S_J_ZERO_Z,S_WORK_ZERO,S_MACHINE_TAG,S_RESET,S_STOP,S_BOOT_STEP_NETWORK};
+    for(unsigned i=0;i<sizeof(controls)/sizeof(*controls);i++) {
+        lv_obj_t *b=find_button(root,tr(NULL,controls[i]));
+        assert(b && lv_obj_has_flag(b,LV_OBJ_FLAG_CLICKABLE));
+        assert(lv_obj_get_width(b)>=44 && lv_obj_get_height(b)>=44);
     }
+    const string_id sections[]={S_TOOLS,S_SETTINGS,S_DIAG,S_LOG,S_BOOT_STEP_NETWORK};
+    for(unsigned i=0;i<sizeof(sections)/sizeof(*sections);i++) {
+        press(root,sections[i]);
+        assert(has_label(root,"+025.430") && has_label(root,"-142.850"));
+        assert(has_label(root,"1250") && has_label(root,"180"));
+        assert(find_button(root,tr(NULL,S_STOP)));
+    }
+    assert(dashboard_get_view()==VIEW_WIFI);
+    press(root,S_HOME);
+    unsigned first=0;
+    lv_obj_t *override=find_class(root,&lv_slider_class,&first);
     assert(override);
     /* A burst of drag updates is coalesced rather than overflowing the event queue. */
     for(int i=0;i<=150;i++) {
@@ -604,12 +617,7 @@ int main(int argc,char **argv) {
     lv_obj_send_event(override,LV_EVENT_VALUE_CHANGED,NULL);dashboard_update();
     assert(dashboard_snapshot().feed==180);
     /* The per-axis target also requires an explicit confirmation. */
-    lv_obj_t *x_target=NULL;
-    for(unsigned i=0;i<lv_obj_get_child_count(root);i++) {
-        lv_obj_t *o=lv_obj_get_child(root,i);
-        if(lv_obj_get_width(o)==343 && lv_obj_get_height(o)==59 && has_label(o,tr(NULL,S_X)))x_target=lv_obj_get_child(o,-1);
-    }
-    assert(x_target);lv_obj_send_event(x_target,LV_EVENT_CLICKED,NULL);dashboard_update();
+    press(root,S_J_ZERO_X);
     assert(has_label(lv_layer_top(),tr(NULL,S_ZERO_WORK_X)));
     press(lv_layer_top(),S_CANCEL);
     int32_t machine_x=dashboard_snapshot().x_um,machine_z=dashboard_snapshot().z_um;
@@ -622,12 +630,8 @@ int main(int argc,char **argv) {
     assert(datum.x_um==machine_x && datum.z_um==machine_z && model_display_x(&datum)==0 && model_display_z(&datum)==0);
     save_frame("coordinates-work");
     /* Switch readout without moving the virtual axes or changing the datum. */
-    lv_obj_t *frame_label=NULL;
-    for(unsigned i=0;i<lv_obj_get_child_count(root);i++) {
-        lv_obj_t *o=lv_obj_get_child(root,i);
-        if(lv_obj_check_type(o,&lv_label_class) && !strcmp(lv_label_get_text(o),tr(NULL,S_WORK_FRAME)))frame_label=o;
-    }
-    assert(frame_label);lv_obj_send_event(frame_label,LV_EVENT_CLICKED,NULL);dashboard_update();
+    assert(has_label(root,tr(NULL,S_WORK_FRAME)));
+    press(root,S_WORK_TAG);
     assert(!dashboard_snapshot().work_frame && dashboard_snapshot().x_um==machine_x);
     press(root,S_MACHINE_TAG);assert(dashboard_snapshot().work_frame);
     press(root,S_WORK_TAG);assert(!dashboard_snapshot().work_frame);
@@ -696,14 +700,8 @@ int main(int argc,char **argv) {
     assert(dashboard_set_view(VIEW_HOME));dashboard_update();assert(!*lv_textarea_get_text(wifi_password));
     assert(!wifi_editor_is_open());
     wifi_service_host_fixture(NULL);
-    lv_obj_t *step=NULL, *ack=NULL;
-    for(unsigned i=0;i<lv_obj_get_child_count(root);i++) {
-        lv_obj_t *child=lv_obj_get_child(root,i);
-        if(!lv_obj_check_type(child,&lv_button_class)) continue;
-        const char *text=lv_label_get_text(lv_obj_get_child(child,0));
-        if(!strcmp(text,tr(NULL,S_X_PLUS))) step=child;
-        if(!strcmp(text,tr(NULL,S_RESET))) ack=child;
-    }
+    lv_obj_t *step=find_button(root,tr(NULL,S_X_PLUS));
+    lv_obj_t *ack=find_button(root,tr(NULL,S_RESET));
     assert(step && ack);
     lv_obj_send_event(step,LV_EVENT_CLICKED,NULL); dashboard_update();
     assert(dashboard_snapshot().x_um==25440);
