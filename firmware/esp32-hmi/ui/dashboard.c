@@ -29,9 +29,13 @@ void dashboard_set_firmware_info(const firmware_info_t *info) {
     firmware_view_update(&firmware_view,&firmware_info);
 }
 static lv_obj_t *home_tool_id,*home_tool_name,*home_tool_code,*home_tool_radius;
-static unsigned home_count, log_page;
+enum { JOURNAL_PAGE_SIZE = 8 };
+static unsigned home_count, log_page, log_pages;
+static bool log_links_only;
+static lv_obj_t *log_all, *log_links, *log_previous, *log_next;
 static lv_obj_t *diag_state, *diag_fault, *diag_channel, *diag_frames, *diag_heap, *diag_latency;
-static lv_obj_t *log_summary, *log_page_label, *log_time[8], *log_event[8], *log_reason[8];
+static lv_obj_t *log_summary, *log_page_label;
+static lv_obj_t *log_time[JOURNAL_PAGE_SIZE], *log_event[JOURNAL_PAGE_SIZE], *log_reason[JOURNAL_PAGE_SIZE];
 static uint32_t metrics_revision, rendered_metrics, measured_fps, free_bytes;
 static bool metrics_valid;
 static lv_obj_t *resource_panel,*diag_left,*diag_right,*resource_lines[5];
@@ -46,7 +50,7 @@ static bool zero_requested,zero_close;
 static event_t zero_action;
 static lv_obj_t *status, *x_value, *z_value;
 static lv_obj_t *can_badge, *controller_link;
-static bool controller_online;
+static bool controller_online, wifi_online;
 static lv_obj_t *increments[4], *rpm_value, *speed_value, *rpm_set_value, *feed_rev_value, *rpm_arc;
 LV_FONT_DECLARE(tv4_ru_14);
 LV_FONT_DECLARE(tv4_ru_12);
@@ -231,9 +235,19 @@ static void create_settings(lv_obj_t *root) {
     }
 }
 static void page_event(lv_event_t *event) {
-    if((uintptr_t)lv_event_get_user_data(event)) log_page++;
-    else if(log_page) log_page--;
+    bool next = (uintptr_t)lv_event_get_user_data(event) != 0;
+    if(next && log_page+1 < log_pages) log_page++;
+    else if(!next && log_page) log_page--;
+    else return;
     view_valid=false;
+}
+
+static void journal_filter_event(lv_event_t *event) {
+    bool links_only = (uintptr_t)lv_event_get_user_data(event) != 0;
+    if(log_links_only == links_only) return;
+    log_links_only = links_only;
+    log_page = 0;
+    view_valid = false;
 }
 static void apply_view(void) {
     if(!view_requested) return;
@@ -296,33 +310,47 @@ static void create_views(lv_obj_t *root) {
     muted(label(diag_panel,tr(0,S_NO_COMMANDS),530,286,160));
     muted(label(diag_panel,tr(0,S_ACK_HINT),14,328,674));
     log_panel=panel(root,89,56,705,347,0x14212b);
-    title=label(log_panel,tr(0,S_LOG),14,10,674); lv_obj_set_style_text_font(title,&tv4_ru_20,0);
-    muted(label(log_panel,tr(0,S_JOURNAL_SUB),14,40,674));
+    title=label(log_panel,tr(0,S_LOG),14,10,408); lv_obj_set_style_text_font(title,&tv4_ru_20,0);
+    muted(label(log_panel,tr(0,S_JOURNAL_SUB),14,40,408));
+    log_all=button(log_panel,S_JOURNAL_ALL,-1,456,9,117,38,false);
+    log_links=button(log_panel,S_JOURNAL_LINKS,-1,585,9,104,38,false);
+    lv_obj_t *filters[]={log_all,log_links};
+    for(unsigned i=0;i<2;i++) {
+        lv_obj_add_flag(filters[i],LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(filters[i],lv_color_hex(0x008adf),LV_STATE_CHECKED);
+        lv_obj_set_style_bg_grad_color(filters[i],lv_color_hex(0x0052a4),LV_STATE_CHECKED);
+        lv_obj_set_style_border_color(filters[i],lv_color_hex(0x27d3ff),LV_STATE_CHECKED);
+        lv_obj_add_event_cb(filters[i],journal_filter_event,LV_EVENT_CLICKED,(void *)(uintptr_t)i);
+    }
     log_summary=label(log_panel,"",14,63,674);
     muted(label(log_panel,tr(0,S_TIME),14,88,92));
-    muted(label(log_panel,tr(0,S_EVENT),120,88,220));
-    muted(label(log_panel,tr(0,S_REASON),364,88,322));
-    for(int i=0;i<8;i++) {
-        int y=110+i*22;
+    muted(label(log_panel,tr(0,S_EVENT),120,88,268));
+    muted(label(log_panel,tr(0,S_REASON),402,88,284));
+    for(unsigned i=0;i<JOURNAL_PAGE_SIZE;i++) {
+        int y=110+(int)i*22;
         if(!(i%2)) {
             lv_obj_t *row=panel(log_panel,10,y-1,685,21,0x1c2c38);
             lv_obj_set_style_shadow_width(row,0,0); lv_obj_set_style_border_width(row,0,0);
             lv_obj_set_style_radius(row,2,0);lv_obj_set_style_bg_grad_color(row,lv_color_hex(0x1c2c38),0);
         }
         log_time[i]=label(log_panel,"",14,y,96);
-        log_event[i]=label(log_panel,"",120,y,232);
-        log_reason[i]=label(log_panel,"",364,y,322);
+        log_event[i]=label(log_panel,"",120,y,268);
+        log_reason[i]=label(log_panel,"",402,y,284);
     }
-    lv_obj_t *prev=button(log_panel,S_PREVIOUS,-1,14,298,112,36,false);
-    lv_obj_add_flag(prev,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_event_cb(prev,page_event,LV_EVENT_CLICKED,(void *)0);
-    lv_obj_t *next=button(log_panel,S_NEXT,-1,577,298,112,36,false);
-    lv_obj_add_flag(next,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_event_cb(next,page_event,LV_EVENT_CLICKED,(void *)1);
+    log_previous=button(log_panel,S_PREVIOUS,-1,14,298,112,36,false);
+    log_next=button(log_panel,S_NEXT,-1,577,298,112,36,false);
+    lv_obj_t *paging[]={log_previous,log_next};
+    for(unsigned i=0;i<2;i++) {
+        lv_obj_add_flag(paging[i],LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_opa(paging[i],LV_OPA_50,LV_STATE_DISABLED);
+        lv_obj_add_event_cb(paging[i],page_event,LV_EVENT_CLICKED,(void *)(uintptr_t)i);
+    }
     log_page_label=label(log_panel,"",170,309,364);lv_obj_set_style_text_align(log_page_label,LV_TEXT_ALIGN_CENTER,0);
     wifi_panel=wifi_view_create(root);lv_obj_add_flag(wifi_panel,LV_OBJ_FLAG_HIDDEN);
     tools_panel=tools_view_create(root);lv_obj_add_flag(tools_panel,LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(diag_panel,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(log_panel,LV_OBJ_FLAG_HIDDEN);
 }
-static void refresh_views(void) {
+static void refresh_diagnostics(void) {
     const diag_record_t *r=&diagnostics.record;
     if(r->resources_valid) {
         lv_label_set_text_fmt(resource_lines[0],tr(NULL,S_DIAG_MEM),(unsigned long)(r->internal_free/1024),(unsigned long)(r->internal_min/1024),(unsigned long)(r->internal_largest/1024));
@@ -345,18 +373,51 @@ static void refresh_views(void) {
         lv_label_set_text(diag_heap,"");
         lv_label_set_text(diag_latency,tr(0,S_UNMEASURED));
     }
-    lv_label_set_text_fmt(log_summary,tr(0,S_FMT_JOURNAL_SUMMARY),model.journal.count,(unsigned long)model.journal.overwritten);
-    unsigned pages=(model.journal.count+7)/8;if(!pages)pages=1;if(log_page>=pages)log_page=pages-1;
-    lv_label_set_text_fmt(log_page_label,tr(0,S_FMT_PAGE),log_page+1,pages);
-    static const string_id kinds[]={S_J_BOOT,S_J_STEP,S_J_STOP,S_J_DISCONNECT,S_J_CONNECT,S_J_FAULT,S_J_ACK,S_J_INCREMENT,S_J_REJECTED,S_J_TIMEOUT,S_J_RESTART,S_J_TOOL_SAVE,S_J_TOOL_SELECT,S_SPINDLE_SET,S_OVERRIDE,S_J_FRAME,S_J_ZERO_X,S_J_ZERO_Z,S_J_ZERO_ALL};
-    for(unsigned i=0;i<8;i++) {
+}
+static void refresh_journal(void) {
+    static const string_id labels[]={
+        [J_BOOT]=S_J_BOOT,[J_STEP]=S_J_STEP,[J_STOP]=S_J_STOP,[J_DISCONNECT]=S_J_DISCONNECT,
+        [J_CONNECT]=S_J_CONNECT,[J_FAULT]=S_J_FAULT,[J_ACK]=S_J_ACK,[J_INCREMENT]=S_J_INCREMENT,
+        [J_REJECTED]=S_J_REJECTED,[J_TIMEOUT]=S_J_TIMEOUT,[J_RESTART]=S_J_RESTART,
+        [J_TOOL_SAVE]=S_J_TOOL_SAVE,[J_TOOL_SELECT]=S_J_TOOL_SELECT,[J_RPM]=S_SPINDLE_SET,
+        [J_OVERRIDE]=S_OVERRIDE,[J_FRAME]=S_J_FRAME,[J_ZERO_X]=S_J_ZERO_X,[J_ZERO_Z]=S_J_ZERO_Z,
+        [J_ZERO_ALL]=S_J_ZERO_ALL,[J_CAN_UP]=S_J_CAN_UP,[J_CAN_LOST]=S_J_CAN_LOST,
+        [J_WIFI_UP]=S_J_WIFI_UP,[J_WIFI_LOST]=S_J_WIFI_LOST,
+    };
+    unsigned indices[JOURNAL_CAPACITY];
+    unsigned count=0;
+    for(unsigned i=0;i<model.journal.count;i++) {
         journal_entry_t entry;
-        if(journal_get(&model.journal,log_page*8+i,&entry)) {
-            lv_label_set_text_fmt(log_time[i],tr(0,S_FMT_TIME),(unsigned long)entry.ms);
-            lv_label_set_text(log_event[i],tr(0,(unsigned)entry.kind<sizeof(kinds)/sizeof(*kinds)?kinds[entry.kind]:S_J_REJECTED));
+        if(journal_get(&model.journal,i,&entry) &&
+           (!log_links_only || entry.kind==J_CAN_UP || entry.kind==J_CAN_LOST ||
+            entry.kind==J_WIFI_UP || entry.kind==J_WIFI_LOST))
+            indices[count++]=i;
+    }
+    unsigned long overwritten=model.journal.overwritten;
+    if(log_links_only)
+        lv_label_set_text_fmt(log_summary,tr(NULL,S_FMT_JOURNAL_LINKS),count,model.journal.count,overwritten);
+    else
+        lv_label_set_text_fmt(log_summary,tr(NULL,S_FMT_JOURNAL_SUMMARY),count,overwritten);
+
+    log_pages=count ? (count+JOURNAL_PAGE_SIZE-1)/JOURNAL_PAGE_SIZE : 1;
+    if(log_page>=log_pages) log_page=log_pages-1;
+    lv_obj_set_state(log_all,LV_STATE_CHECKED,!log_links_only);
+    lv_obj_set_state(log_links,LV_STATE_CHECKED,log_links_only);
+    lv_obj_set_state(log_previous,LV_STATE_DISABLED,log_page==0);
+    lv_obj_set_state(log_next,LV_STATE_DISABLED,log_page+1==log_pages);
+    lv_label_set_text_fmt(log_page_label,tr(NULL,S_FMT_PAGE),log_page+1,log_pages);
+    for(unsigned i=0;i<JOURNAL_PAGE_SIZE;i++) {
+        unsigned index=log_page*JOURNAL_PAGE_SIZE+i;
+        journal_entry_t entry;
+        if(index<count && journal_get(&model.journal,indices[index],&entry)) {
+            string_id id=(unsigned)entry.kind<sizeof(labels)/sizeof(*labels)?labels[entry.kind]:S_J_REJECTED;
+            lv_label_set_text_fmt(log_time[i],tr(NULL,S_FMT_TIME),(unsigned long)entry.ms);
+            lv_label_set_text(log_event[i],tr(NULL,id));
             lv_label_set_text(log_reason[i],entry.fault==F_NONE?"":fault_text(entry.fault));
         } else {
-            lv_label_set_text(log_time[i],"");lv_label_set_text(log_event[i],"");lv_label_set_text(log_reason[i],"");
+            lv_label_set_text(log_time[i],"");
+            lv_label_set_text(log_event[i],i==0 && count==0 ? tr(NULL,S_EMPTY) : "");
+            lv_label_set_text(log_reason[i],"");
         }
     }
 }
@@ -366,6 +427,7 @@ void dashboard_create(void) {
     override_pending=false;
     resource_view=resource_requested=false;
     diagnostics_init(&diagnostics,lv_tick_get());
+    wifi_online=false;log_links_only=false;log_pages=1;
     model_init(&model); read_pos=write_pos=used=0; pending_fault=EV_STEP; dropped_events=0; view_valid=false; view=VIEW_HOME; view_requested=false; home_count=log_page=0; metrics_valid=false; metrics_revision=rendered_metrics=0;
     /* Reference-matching deterministic demo readings, never live machine data. */
     model.x_um=25430; model.z_um=-142850; model.step_um=10; model.rpm=1250; model.feed=180;
@@ -554,10 +616,19 @@ void dashboard_set_controller_link(bool online)
     if (controller_online == online)
         return;
     controller_online = online;
+    journal_push(&model.journal,lv_tick_get(),online ? J_CAN_UP : J_CAN_LOST,F_NONE);
     lv_color_t color = lv_color_hex(online ? 0x71e397 : 0x9db7ca);
     lv_label_set_text(controller_link, tr(NULL, online ? S_LINK_UP : S_OFF));
     lv_obj_set_style_text_color(controller_link, color, 0);
     lv_obj_set_style_text_color(can_badge, color, 0);
+}
+
+void dashboard_set_wifi_link(bool online)
+{
+    if(wifi_online == online)
+        return;
+    wifi_online = online;
+    journal_push(&model.journal,lv_tick_get(),online ? J_WIFI_UP : J_WIFI_LOST,F_NONE);
 }
 
 void dashboard_update(void) {
@@ -608,7 +679,8 @@ void dashboard_update(void) {
        rendered.connected==model.connected && rendered.rejected==model.rejected &&
        rendered.journal.total==model.journal.total && (view!=VIEW_DIAGNOSTICS || rendered_metrics==metrics_revision)) return;
     rendered=model; view_valid=true; rendered_metrics=metrics_revision;
-    refresh_views();
+    if(view==VIEW_DIAGNOSTICS) refresh_diagnostics();
+    if(view==VIEW_LOG) refresh_journal();
     static const string_id tool_names[]={S_TOOL_NAME,S_TOOL_NAME_2,S_TOOL_NAME_3,S_TOOL_NAME_4};
     static const string_id tool_codes[]={S_TOOL_CODE_1,S_TOOL_CODE_2,S_TOOL_CODE_3,S_TOOL_CODE_4};
     unsigned active_tool=model.tools.active;

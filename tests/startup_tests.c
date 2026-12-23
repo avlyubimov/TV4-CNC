@@ -91,7 +91,8 @@ bool diag_export_start(void) {
     return strcmp(mode,"export-fail")!=0;
 }
 static bool touch_mode(void) {return !strcmp(mode,"touch-clock-race") || !strcmp(mode,"touch-report-race") || !strcmp(mode,"touch-stale");}
-static unsigned health_limit(void) {return touch_mode()?600:8;}
+static bool wifi_journal_mode(void) {return !strcmp(mode,"wifi-journal");}
+static unsigned health_limit(void) {return touch_mode() || wifi_journal_mode()?600:8;}
 bool diag_export_submit(const diag_record_t *record) {
     assert(record);++reports;
     if(!strcmp(mode,"touch-stale"))assert(record->touch_age_ms>=1000);
@@ -103,6 +104,13 @@ void __wrap_tv4_ota_service_health(bool healthy) {
     assert(frame_complete);
     if(!strcmp(mode,"touch-stale")) {if(!healthy)++stale_health;}
     else assert(healthy);
+    if(wifi_journal_mode()) {
+        uint32_t elapsed=clock_ms-ui_ms;
+        wifi_snapshot_t sample={0};
+        sample.state=elapsed<1500 || elapsed>=4500 ? NET_ONLINE : NET_SCANNING;
+        if(elapsed<3500 || elapsed>=4500)strcpy(sample.ip,"192.0.2.10");
+        wifi_service_host_fixture(&sample);
+    }
     ++health_calls;
 }
 bool tv4_ota_memory_startup(tv4_ota_startup_phase phase) {
@@ -218,6 +226,19 @@ int main(int argc,char **argv) {
             assert(reports>=1);
             if(!strcmp(mode,"touch-stale"))assert(stale_health>0 && stale_logs==1);
             else assert(touch_advances>0 && !stale_logs && !stale_health);
+        }
+        if(wifi_journal_mode()) {
+            static const journal_kind_t expected[]={J_WIFI_UP,J_WIFI_LOST,J_WIFI_UP};
+            model_t snapshot=dashboard_snapshot();
+            unsigned count=0;
+            for(unsigned i=0;i<snapshot.journal.count;i++) {
+                journal_entry_t entry;
+                assert(journal_get(&snapshot.journal,i,&entry));
+                if(entry.kind!=J_WIFI_UP && entry.kind!=J_WIFI_LOST)continue;
+                assert(count<sizeof(expected)/sizeof(*expected) && entry.kind==expected[count++]);
+                if(entry.kind==J_WIFI_LOST)assert(entry.ms-ui_ms>=3500);
+            }
+            assert(count==sizeof(expected)/sizeof(*expected));
         }
         if(audit)audit_output();
     }

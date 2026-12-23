@@ -226,6 +226,8 @@ void app_main(void) {
             r->owner_stack=uxTaskGetStackHighWaterMark(NULL);
             wifi_snapshot_t wifi;
             if(wifi_service_snapshot(&wifi)) {
+                /* A connected scan keeps its IP while the UI state is SCANNING. */
+                dashboard_set_wifi_link(wifi.ip[0]!='\0');
                 r->wifi_attempts=wifi.connect_attempts;r->wifi_disconnects=wifi.disconnect_events;
                 r->wifi_ip_events=wifi.ip_events;r->wifi_queue_drops=wifi.queue_drops;r->wifi_stack=wifi.stack_watermark;
             }
