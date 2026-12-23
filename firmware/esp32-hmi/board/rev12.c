@@ -17,6 +17,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#if CONFIG_TV4_PROGRAM_SD
+#include "freertos/semphr.h"
+static SemaphoreHandle_t latch_lock;
+#endif
 static const char *TAG="rev12";
 static esp_lcd_touch_handle_t touch;
 static i2c_master_bus_handle_t bus;
@@ -30,21 +34,26 @@ static esp_err_t expander(uint8_t addr,uint8_t value) {
     if(!device) return ESP_ERR_INVALID_ARG;
     return i2c_master_transmit(device,&value,1,20); /* API timeout is milliseconds. */
 }
-esp_err_t board_rev12_backlight(bool on) {
-    uint8_t next=(outputs & ~0x04u) | (on?0x04u:0); /* Preserve the selector latch. */
+static esp_err_t set_output(uint8_t mask, bool high)
+{
+#if CONFIG_TV4_PROGRAM_SD
+    if(!latch_lock || xSemaphoreTake(latch_lock,pdMS_TO_TICKS(40)) != pdTRUE)
+        return ESP_ERR_TIMEOUT;
+#endif
+    uint8_t next=(outputs & ~mask) | (high ? mask : 0);
     esp_err_t err=expander(0x38,next);
     if(err==ESP_OK) outputs=next;
+#if CONFIG_TV4_PROGRAM_SD
+    xSemaphoreGive(latch_lock);
+#endif
     return err;
 }
+esp_err_t board_rev12_backlight(bool on) { return set_output(0x04u,on); }
 #if CONFIG_TV4_CAN_HEARTBEAT
-esp_err_t board_rev12_select_can(bool can)
-{
-    uint8_t next = (outputs & ~0x20u) | (can ? 0x20u : 0);
-    esp_err_t err = expander(0x38, next);
-    if (err == ESP_OK)
-        outputs = next;
-    return err;
-}
+esp_err_t board_rev12_select_can(bool can) { return set_output(0x20u,can); }
+#endif
+#if CONFIG_TV4_PROGRAM_SD
+esp_err_t board_rev12_select_sd(bool selected) { return set_output(0x10u,!selected); }
 #endif
 static void poll_touch(void *arg) {
     (void)arg;uint32_t errors=0,stack=0,last_stack=0;
@@ -73,6 +82,10 @@ bool board_rev12_touch(board_touch_t *sample) {
 esp_err_t board_rev12_init(esp_lcd_panel_handle_t *panel) {
     if(!panel) return ESP_ERR_INVALID_ARG;
     *panel=NULL;
+#if CONFIG_TV4_PROGRAM_SD
+    static StaticSemaphore_t latch_state;
+    latch_lock=xSemaphoreCreateMutexStatic(&latch_state);
+#endif
     i2c_master_bus_config_t bus_config={.i2c_port=I2C_NUM_0,.sda_io_num=8,.scl_io_num=9,
         .clk_source=I2C_CLK_SRC_DEFAULT,.glitch_ignore_cnt=7,.flags.enable_internal_pullup=1};
     ESP_RETURN_ON_ERROR(i2c_new_master_bus(&bus_config,&bus),TAG,"I2C install");

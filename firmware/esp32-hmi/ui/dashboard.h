@@ -18,7 +18,7 @@ model_t dashboard_snapshot(void);
 bool dashboard_post_event(event_t event);
 
 typedef enum { VIEW_HOME, VIEW_DIAGNOSTICS, VIEW_LOG, VIEW_TOOLS, VIEW_WIFI,
-    VIEW_SETTINGS, VIEW_FIRMWARE } dashboard_view_t;
+    VIEW_SETTINGS, VIEW_FIRMWARE, VIEW_PROGRAM } dashboard_view_t;
 /* Owner-only requests; navigation callback queues the requested view. */
 bool dashboard_set_view(dashboard_view_t view);
 dashboard_view_t dashboard_get_view(void);

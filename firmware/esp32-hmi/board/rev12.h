@@ -8,6 +8,9 @@ esp_err_t board_rev12_init(esp_lcd_panel_handle_t *panel);
 /* Initialize GT911 only after the first visible boot frame. */
 esp_err_t board_rev12_touch_init(void);
 esp_err_t board_rev12_backlight(bool on);
+#if CONFIG_TV4_PROGRAM_SD
+esp_err_t board_rev12_select_sd(bool selected);
+#endif
 #if CONFIG_TV4_CAN_HEARTBEAT
 /* Startup owner only, after RGB, touch and backlight initialization. */
 esp_err_t board_rev12_select_can(bool can);
