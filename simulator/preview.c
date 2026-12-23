@@ -326,7 +326,7 @@ static void program_view_preview(lv_obj_t *root) {
     fputs("TAIL\r\nNEXT\rEND",file);
     assert(fclose(file)==0);
     file=fopen(profile,"wb");assert(file);
-    fputs("G21 G18 G90\nG0 X32 Z2\nG1 Z-25 F0.15\nG1 X25 Z-30\nG0 X33\nM30\n",file);
+    fputs("G21 G18 G90 G7\nG0 X64 Z2\nG1 Z-25 F0.15\nG1 X50 Z-30\nG0 X66\nM30\n",file);
     assert(fclose(file)==0);
     assert(mkdir(folder,0700)==0 && symlink(program,alias)==0);
     program_request rejected={.kind=PROGRAM_PREVIEW,.name="../bad.nc"};
@@ -347,14 +347,14 @@ static void program_view_preview(lv_obj_t *root) {
     assert(find_button(root,"PASS_01.NGC") && find_button(root,"BINARY.NC"));
     assert(!find_button(root,"settings.txt") && !find_button(root,"/ .HIDDEN") && !find_button(root,"LINK.TAP"));
     press_text(root,"PART.NC");dashboard_update();check_dashboard_layout(root);
-    assert(has_label(root,"G0 X32 Z2"));
+    assert(has_label(root,"G0 X64 Z2"));
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
-    assert(has_label(root,"Координаты программы X/Z · отрезков: 3"));
-    assert(has_label(root,tr(NULL,S_PROGRAM_PLOT_LEGEND)) && !has_label(root,"G0 X32 Z2"));
+    assert(has_label(root,tr(NULL,S_PROGRAM_PLOT_LEGEND)) && !has_label(root,"G0 X64 Z2"));
     assert(plot_pixels()>200);
+    assert(has_label(root,"X (радиус) от 25,000 до 33,000 мм    Z от -30,000 до 2,000 мм"));
     save_frame("program-xz-plot");
     press(root,S_PROGRAM_BACK_TO_TEXT);
-    assert(has_label(root,"G0 X32 Z2"));
+    assert(has_label(root,"G0 X64 Z2"));
     file=fopen(profile,"wb");assert(file);
     fputs("G0 X32 Z2\nG1 Z-25\nG81 X15 Z-10 R5\n",file);
     assert(fclose(file)==0);
@@ -364,7 +364,7 @@ static void program_view_preview(lv_obj_t *root) {
     press_text(root,"PART.NC");dashboard_update();check_dashboard_layout(root);
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"Команда вне набора · строка 3"));
-    assert(plot_pixels()==0);
+    assert(!has_label(root,"X (радиус) от 25,000 до 33,000 мм    Z от -30,000 до 2,000 мм") && plot_pixels()==0);
     press(root,S_PROGRAM_BACK_TO_TEXT);
     assert(has_label(root,"G81 X15 Z-10 R5"));
     file=fopen(profile,"wb");assert(file);
@@ -372,7 +372,7 @@ static void program_view_preview(lv_obj_t *root) {
     assert(fclose(file)==0);
     press_text(root,"PART.NC");dashboard_update();check_dashboard_layout(root);
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
-    assert(has_label(root,"Координаты программы X/Z · отрезков: 6") && plot_pixels()>200);
+    assert(has_label(root,"X (радиус) от 0,000 до 10,000 мм    Z от 0,000 до 10,000 мм") && plot_pixels()>200);
     save_frame("program-xz-arc");
     press(root,S_PROGRAM_BACK_TO_TEXT);
     press_text(root,"PASS_01.NGC");
@@ -465,7 +465,7 @@ static void program_view_preview(lv_obj_t *root) {
     assert(has_label(root,"G1 Z-40"));
     save_frame("program-folders");
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
-    assert(has_label(root,"Координаты программы X/Z · отрезков: 1") && plot_pixels()>100);
+    assert(has_label(root,"X (радиус) от 32,000 до 32,000 мм    Z от -40,000 до 2,000 мм") && plot_pixels()>100);
     assert(unlink(part)==0 && unlink(folder_alias)==0 && rmdir(axle)==0);
     press(root,S_PROGRAM_SCAN);dashboard_update();
     assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)));

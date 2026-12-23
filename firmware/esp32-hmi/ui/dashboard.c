@@ -489,6 +489,11 @@ static void draw_program_plot(lv_event_t *event) {
     }
 }
 
+static void format_plot_mm(int32_t um,char *buffer,size_t capacity) {
+    unsigned long magnitude=(unsigned long)(um<0?-(int64_t)um:um);
+    snprintf(buffer,capacity,"%s%lu,%03lu",um<0?"-":"",magnitude/1000,magnitude%1000);
+}
+
 static void scale_program_plot(const gcode_plot *plot) {
     program_plot_count=plot->count;
     if(!plot->count)return;
@@ -502,6 +507,12 @@ static void scale_program_plot(const gcode_plot *plot) {
     }
     int64_t span_z=(int64_t)z_max-z_min,span_x=(int64_t)x_max-x_min;
     if(!span_z && !span_x) {program_plot_count=0;return;}
+    char x_low[20],x_high[20],z_low[20],z_high[20];
+    format_plot_mm(x_min,x_low,sizeof(x_low));
+    format_plot_mm(x_max,x_high,sizeof(x_high));
+    format_plot_mm(z_min,z_low,sizeof(z_low));
+    format_plot_mm(z_max,z_high,sizeof(z_high));
+    lv_label_set_text_fmt(program_status_text,tr(NULL,S_PROGRAM_PLOT_READY),x_low,x_high,z_low,z_high);
     const int width=PLOT_WIDTH-2*PLOT_MARGIN,height=PLOT_HEIGHT-2*PLOT_MARGIN;
     bool width_limited=span_z*height>=span_x*width;
     int64_t scale_span=width_limited?span_z:span_x;
@@ -523,7 +534,7 @@ static void show_program_plot(const gcode_plot *plot) {
     lv_obj_invalidate(program_graph);
     switch(plot->status) {
     case GCODE_PLOT_OK:
-        lv_label_set_text_fmt(program_status_text,tr(NULL,S_PROGRAM_PLOT_READY),plot->count-1);return;
+        return;
     case GCODE_PLOT_EMPTY:
         lv_label_set_text_static(program_status_text,tr(NULL,S_PROGRAM_PLOT_EMPTY));return;
     case GCODE_PLOT_LIMIT:
@@ -593,6 +604,7 @@ static void create_program_view(lv_obj_t *root) {
     lv_obj_set_style_opa(program_show_plot,LV_OPA_50,LV_STATE_DISABLED);
     lv_obj_add_event_cb(program_show_plot,program_click,LV_EVENT_CLICKED,(void *)(uintptr_t)PROGRAM_TOGGLE_PLOT);
     program_status_text=label(program_panel,tr(NULL,S_PROGRAM_OFF),14,52,666);
+    lv_obj_set_style_text_font(program_status_text,&tv4_ru_14,0);
     lv_obj_t *list=panel(program_panel,14,69,242,221,0x1a2935);
     program_location=label(list,tr(NULL,S_PROGRAM_CARD_ROOT),9,5,224);
     lv_label_set_long_mode(program_location,LV_LABEL_LONG_DOT);
