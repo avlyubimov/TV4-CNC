@@ -18,6 +18,11 @@ static const pitch_point trapezoid[]={
     {0,0}, {183013,0}, {316987,500000}, {683013,500000}, {816987,0}, {1000000,0},
 };
 
+/* Nominal NPT form: 60-degree flanks, 0.8P height and equal basic truncations. */
+static const pitch_point npt[]={
+    {0,0}, {19060,0}, {480940,800000}, {519060,800000}, {980940,0}, {1000000,0},
+};
+
 /* Whitworth 55-degree basic form. The shoulders and roots sample arcs of
  * radius 0.137329*P with a crest-to-root distance of 0.640327*P. */
 static const pitch_point whitworth[]={
@@ -52,22 +57,29 @@ bool profile_thread_outline(profile_outline *outline, profile_thread_form form, 
 
     const pitch_point *points;
     size_t count;
+    bool tapered=form==PROFILE_THREAD_BSPT || form==PROFILE_THREAD_NPT;
     switch(form) {
     case PROFILE_THREAD_60:
         points=basic_60;count=sizeof(basic_60)/sizeof(*basic_60);break;
     case PROFILE_THREAD_WHITWORTH:
+    case PROFILE_THREAD_BSPT:
         points=whitworth;count=sizeof(whitworth)/sizeof(*whitworth);break;
     case PROFILE_THREAD_TRAPEZOID:
         points=trapezoid;count=sizeof(trapezoid)/sizeof(*trapezoid);break;
+    case PROFILE_THREAD_NPT:
+        points=npt;count=sizeof(npt)/sizeof(*npt);break;
     default:
         return false;
     }
 
     for(unsigned period=0;period<PROFILE_THREAD_PITCHES;period++) {
         for(size_t i=period!=0;i<count;i++) {
+            int32_t z=(int32_t)(pitch_um*period)+scaled_pitch(pitch_um,points[i].axial);
+            /* Half the diametral taper is the radial change. */
+            int32_t rise=tapered?(int32_t)(((int64_t)z+16)/32):0;
             outline->points[outline->count]=(profile_point){
-                .z_um=(int32_t)(pitch_um*period)+scaled_pitch(pitch_um,points[i].axial),
-                .radial_um=scaled_pitch(pitch_um,points[i].radial),
+                .z_um=z,
+                .radial_um=scaled_pitch(pitch_um,points[i].radial)+rise,
                 .starts_contour=outline->count==0,
             };
             outline->count++;
