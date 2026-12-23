@@ -118,6 +118,20 @@ UI читает статическую очередь длиной 1 без I²C
 Коррекции относятся к макету и не применяются к координатам. Журнал и
 редактируемый черновик хранятся в ОЗУ. Симулятор LVGL работает в ОЗУ.
 
+«Инструмент → Резьбы» открывает справочник распространённых размеров.
+«Метрическая M» показывает основной шаг и выборку мелких шагов в миллиметрах,
+«Дюймовая UNC / UNF» показывает число ниток на дюйм, «Трубная G» показывает
+число ниток на дюйм и шаг `25,4 / TPI` с округлением до 0,001 мм. Обозначение
+G — номинальный трубный размер. Справочник доступен без сети и карты памяти.
+Его значения служат для просмотра, параметры станка и инструмента с этого
+экрана не изменяются.
+
+Источники таблиц.
+
+- Метрические шаги — [ISO 261](https://www.iso.org/standard/4165.html), [таблица ISO 262 Bossard](https://www.bossard.com/ch-en/-/media/bossard-group/website/documents/technical-resources/en/f-079-en.pdf#page=2) и [таблица мелких шагов Radii](https://www.radii.com.mx/en/tools/reference-tables/iso-261-metric-threads).
+- UNC и UNF — [справочник Walter](https://cdn.walter-tools.com/files/sitecollectiondocuments/downloads/global/manuals/en-gb/technical-compendium-threading-2024-en.pdf#page=87).
+- Трубная G — [ISO 228-1](https://www.iso.org/standard/33777.html) и [таблица Micro Components](https://www.micro-components.com/resources/threads/whitworth-pipe-thread/).
+
 В «Журнале» фильтр «Связь» показывает только наблюдавшиеся переходы реальных
 интерфейсов. На CAN-профиле это появление и потеря heartbeat контроллера.
 Для Wi-Fi отображается получение IP и переход из подключённого состояния

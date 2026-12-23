@@ -242,6 +242,51 @@ static void tool_storage_preview(lv_obj_t *root) {
     tool_fixture=false;
     press(root,S_HOME);
 }
+static void thread_reference_preview(lv_obj_t *root) {
+    press(root,S_TOOLS);
+    model_t before=dashboard_snapshot();
+    uint32_t children=lv_obj_get_child_count(root);
+    press(root,S_THREADS);
+    assert(dashboard_get_view()==VIEW_THREADS && lv_obj_get_child_count(root)==children+1);
+    assert(has_label(root,"M8") && has_label(root,"1 / 0,75") && has_label(root,"Страница 1 из 3"));
+    const string_id controls[]={S_THREADS_METRIC,S_THREADS_UN,S_THREADS_PIPE,S_PREVIOUS,S_NEXT,S_THREADS_BACK};
+    for(unsigned i=0;i<sizeof(controls)/sizeof(*controls);i++) {
+        lv_obj_t *button=find_button(root,tr(NULL,controls[i]));
+        assert(button && lv_obj_has_flag(button,LV_OBJ_FLAG_CLICKABLE) && lv_obj_get_height(button)>=44);
+    }
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PREVIOUS)),LV_STATE_DISABLED));
+    assert(find_button(root,tr(NULL,S_STOP)));
+    save_frame("threads-reference");
+
+    press(root,S_NEXT);
+    assert(has_label(root,"M16") && has_label(root,"M33") && !has_label(root,"M8"));
+    press(root,S_NEXT);
+    assert(has_label(root,"M36") && !has_label(root,"M16"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_NEXT)),LV_STATE_DISABLED));
+    press(root,S_PREVIOUS);
+    assert(has_label(root,"M16"));
+
+    press(root,S_THREADS_UN);
+    assert(has_label(root,tr(NULL,S_THREADS_UNC)) && has_label(root,tr(NULL,S_THREADS_UNF)));
+    assert(has_label(root,"1/4") && has_label(root,"20") && has_label(root,"28"));
+    press(root,S_NEXT);
+    assert(has_label(root,"7/8") && has_label(root,"Страница 2 из 2"));
+
+    press(root,S_THREADS_PIPE);
+    assert(has_label(root,"G 1/8") && has_label(root,"0,907") && has_label(root,"1,814"));
+    press(root,S_NEXT);
+    assert(has_label(root,"G 2") && has_label(root,"2,309") && !has_label(root,"G 1/8"));
+    press(root,S_THREADS_BACK);
+    assert(dashboard_get_view()==VIEW_TOOLS && lv_obj_get_child_count(root)==children);
+    press(root,S_THREADS);
+    assert(has_label(root,"G 2"));
+    press(root,S_HOME);
+    assert(lv_obj_get_child_count(root)==children);
+    model_t after=dashboard_snapshot();
+    assert(after.x_um==before.x_um && after.z_um==before.z_um && after.rpm==before.rpm);
+    assert(after.tools.revision==before.tools.revision && after.journal.count==before.journal.count);
+}
+
 static void program_view_preview(lv_obj_t *root) {
     char directory[]="/tmp/tv4-program-preview.XXXXXX";
     assert(mkdtemp(directory));
@@ -367,7 +412,7 @@ static void firmware_navigation(lv_obj_t *root,lv_obj_t *wifi_password) {
     save_frame("firmware-info-fault");
     press(root,S_STOP);assert(dashboard_snapshot().mode==FAULT);
     press(root,S_FW_BACK);press(root,S_HOME);assert(dashboard_snapshot().mode==FAULT);
-    assert(!dashboard_set_view((dashboard_view_t)(VIEW_PROGRAM+1)));
+    assert(!dashboard_set_view((dashboard_view_t)(VIEW_THREADS+1)));
     puts("Firmware UI PASS: local/simulator/unknown/31-byte/profile states, Wi-Fi editor cleanup, "
         "64 navigation cycles with identical host-pool free bytes, persistent STOP/fault/no motion");
 }
@@ -743,6 +788,7 @@ int main(int argc,char **argv) {
     dashboard_update();
     program_view_preview(root);
     ota_preview(root);
+    thread_reference_preview(root);
     assert(has_label(root,"18:24") && has_label(root,"36 °C") && has_label(root,"24.1 В"));
     dashboard_set_device_uptime(61);
     check_dashboard_layout(root);

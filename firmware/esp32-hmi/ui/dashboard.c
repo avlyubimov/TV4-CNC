@@ -24,6 +24,11 @@ static dashboard_view_t view, pending_view;
 static bool view_requested;
 static lv_obj_t *home_objects[96], *navigation[6], *diag_panel, *log_panel, *tools_panel, *wifi_panel;
 static lv_obj_t *settings_panel;
+enum { THREADS_PER_PAGE = 8, THREAD_GROUPS = 3, THREAD_COLUMNS = 3 };
+static lv_obj_t *threads_panel, *threads_tabs[THREAD_GROUPS], *threads_headings[THREAD_COLUMNS];
+static lv_obj_t *threads_cells[THREADS_PER_PAGE][THREAD_COLUMNS], *threads_previous, *threads_next, *threads_page_label;
+static unsigned threads_group, threads_page;
+static bool threads_dirty;
 static lv_obj_t *program_panel,*program_refresh,*program_status_text,*program_title,*program_note;
 static lv_obj_t *program_buttons[PROGRAM_LIST_CAPACITY],*program_lines[PROGRAM_ROWS];
 static char program_names[PROGRAM_LIST_CAPACITY][PROGRAM_NAME_SIZE];
@@ -222,10 +227,120 @@ static void nav_event(lv_event_t *event) {
     dashboard_set_view((dashboard_view_t)(uintptr_t)lv_event_get_user_data(event));
 }
 bool dashboard_set_view(dashboard_view_t requested) {
-    if(requested<VIEW_HOME || requested>VIEW_PROGRAM) return false;
+    if(requested<VIEW_HOME || requested>VIEW_THREADS) return false;
     pending_view=requested; view_requested=true; return true;
 }
 dashboard_view_t dashboard_get_view(void) { return view; }
+
+typedef const char *const thread_row[THREAD_COLUMNS];
+static const thread_row metric_threads[] = {
+    {"M3", "0,5", ""}, {"M4", "0,7", "0,5"}, {"M5", "0,8", "0,5"},
+    {"M6", "1", "0,75"}, {"M8", "1,25", "1 / 0,75"}, {"M10", "1,5", "1,25 / 1 / 0,75"},
+    {"M12", "1,75", "1,5 / 1,25 / 1"}, {"M14", "2", "1,5 / 1"},
+    {"M16", "2", "1,5 / 1"}, {"M18", "2,5", "2 / 1,5 / 1"}, {"M20", "2,5", "2 / 1,5 / 1"},
+    {"M22", "2,5", "2 / 1,5 / 1"}, {"M24", "3", "2 / 1,5"}, {"M27", "3", "2 / 1,5"},
+    {"M30", "3,5", "2 / 1,5"}, {"M33", "3,5", "2 / 1,5"}, {"M36", "4", "3 / 2 / 1,5"},
+};
+static const thread_row unified_threads[] = {
+    {"1/4", "20", "28"}, {"5/16", "18", "24"}, {"3/8", "16", "24"}, {"7/16", "14", "20"},
+    {"1/2", "13", "20"}, {"9/16", "12", "18"}, {"5/8", "11", "18"}, {"3/4", "10", "16"},
+    {"7/8", "9", "14"}, {"1", "8", "12"},
+};
+/* ISO 228-1 parallel pipe series. Pitch displayed to the nearest 0.001 mm. */
+static const thread_row pipe_threads[] = {
+    {"G 1/8", "28", "0,907"}, {"G 1/4", "19", "1,337"}, {"G 3/8", "19", "1,337"},
+    {"G 1/2", "14", "1,814"}, {"G 3/4", "14", "1,814"}, {"G 1", "11", "2,309"},
+    {"G 1 1/4", "11", "2,309"}, {"G 1 1/2", "11", "2,309"}, {"G 2", "11", "2,309"},
+};
+static const struct {
+    const thread_row *rows;
+    unsigned count;
+    string_id tab, value_headings[2];
+} thread_groups[THREAD_GROUPS] = {
+    {metric_threads, sizeof(metric_threads)/sizeof(*metric_threads), S_THREADS_METRIC, {S_THREADS_COARSE, S_THREADS_FINE}},
+    {unified_threads, sizeof(unified_threads)/sizeof(*unified_threads), S_THREADS_UN, {S_THREADS_UNC, S_THREADS_UNF}},
+    {pipe_threads, sizeof(pipe_threads)/sizeof(*pipe_threads), S_THREADS_PIPE, {S_THREADS_TPI, S_THREADS_PITCH}},
+};
+
+static void threads_group_event(lv_event_t *event) {
+    threads_group=(unsigned)(uintptr_t)lv_event_get_user_data(event);
+    threads_page=0;
+    threads_dirty=true;
+}
+
+static void threads_page_event(lv_event_t *event) {
+    bool next=(uintptr_t)lv_event_get_user_data(event)!=0;
+    if(next && (threads_page+1)*THREADS_PER_PAGE<thread_groups[threads_group].count) threads_page++;
+    else if(!next && threads_page) threads_page--;
+    else return;
+    threads_dirty=true;
+}
+
+static void refresh_threads(void) {
+    threads_dirty=false;
+    unsigned count=thread_groups[threads_group].count;
+    for(unsigned i=0;i<THREAD_GROUPS;i++) lv_obj_set_state(threads_tabs[i],LV_STATE_CHECKED,i==threads_group);
+    for(unsigned c=1;c<THREAD_COLUMNS;c++)
+        lv_label_set_text_static(threads_headings[c],tr(NULL,thread_groups[threads_group].value_headings[c-1]));
+    for(unsigned r=0;r<THREADS_PER_PAGE;r++) {
+        unsigned index=threads_page*THREADS_PER_PAGE+r;
+        for(unsigned c=0;c<THREAD_COLUMNS;c++) {
+            const char *value=index<count ? thread_groups[threads_group].rows[index][c] : "";
+            lv_label_set_text_static(threads_cells[r][c],value);
+        }
+    }
+    unsigned pages=(count+THREADS_PER_PAGE-1)/THREADS_PER_PAGE;
+    lv_label_set_text_fmt(threads_page_label,tr(NULL,S_FMT_PAGE),threads_page+1,pages);
+    lv_obj_set_state(threads_previous,LV_STATE_DISABLED,threads_page==0);
+    lv_obj_set_state(threads_next,LV_STATE_DISABLED,threads_page+1==pages);
+}
+
+static void create_threads(lv_obj_t *root) {
+    threads_panel=panel(root,89,56,705,347,0x14212b);
+    lv_obj_t *heading=label(threads_panel,tr(NULL,S_THREADS),16,11,326);
+    lv_obj_set_style_text_font(heading,&tv4_ru_20,0);
+    lv_obj_t *back=button(threads_panel,S_THREADS_BACK,-1,510,7,178,44,false);
+    lv_obj_add_flag(back,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(back,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_TOOLS);
+    muted(label(threads_panel,tr(NULL,S_THREADS_NOTE),16,39,480));
+    for(unsigned i=0;i<THREAD_GROUPS;i++) {
+        lv_obj_t *tab=button(threads_panel,thread_groups[i].tab,-1,16+226*(int)i,60,220,44,false);
+        lv_obj_add_flag(tab,LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(tab,lv_color_hex(0x008adf),LV_STATE_CHECKED);
+        lv_obj_set_style_bg_grad_color(tab,lv_color_hex(0x0052a4),LV_STATE_CHECKED);
+        lv_obj_set_style_border_color(tab,lv_color_hex(0x27d3ff),LV_STATE_CHECKED);
+        lv_obj_add_event_cb(tab,threads_group_event,LV_EVENT_CLICKED,(void *)(uintptr_t)i);
+        threads_tabs[i]=tab;
+    }
+    const int x[]={22,202,419};
+    const int widths[]={162,201,252};
+    for(unsigned c=0;c<THREAD_COLUMNS;c++) {
+        threads_headings[c]=label(threads_panel,"",x[c],115,widths[c]);
+        muted(threads_headings[c]);
+    }
+    lv_label_set_text_static(threads_headings[0],tr(NULL,S_THREADS_SIZE));
+    line(threads_panel,16,134,672,1);
+    for(unsigned r=0;r<THREADS_PER_PAGE;r++) {
+        int y=139+19*(int)r;
+        for(unsigned c=0;c<THREAD_COLUMNS;c++) {
+            threads_cells[r][c]=label(threads_panel,"",x[c],y,widths[c]);
+            lv_obj_set_style_text_font(threads_cells[r][c],&tv4_ru_14,0);
+        }
+    }
+    line(threads_panel,16,293,672,1);
+    threads_previous=button(threads_panel,S_PREVIOUS,-1,16,299,151,44,false);
+    threads_next=button(threads_panel,S_NEXT,-1,537,299,151,44,false);
+    lv_obj_add_flag(threads_previous,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(threads_next,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_opa(threads_previous,LV_OPA_50,LV_STATE_DISABLED);
+    lv_obj_set_style_opa(threads_next,LV_OPA_50,LV_STATE_DISABLED);
+    lv_obj_add_event_cb(threads_previous,threads_page_event,LV_EVENT_CLICKED,NULL);
+    lv_obj_add_event_cb(threads_next,threads_page_event,LV_EVENT_CLICKED,(void *)(uintptr_t)1);
+    threads_page_label=label(threads_panel,"",177,314,350);
+    lv_obj_set_style_text_align(threads_page_label,LV_TEXT_ALIGN_CENTER,0);
+    threads_dirty=true;
+}
+
 static void create_settings(lv_obj_t *root) {
     settings_panel=panel(root,89,56,705,347,0x14212b);
     lv_obj_t *title=label(settings_panel,tr(NULL,S_SETTINGS),18,14,665);
@@ -368,6 +483,8 @@ static void apply_view(void) {
     if(view==VIEW_DIAGNOSTICS) lv_obj_remove_flag(diag_panel,LV_OBJ_FLAG_HIDDEN);
     if(view==VIEW_LOG) lv_obj_remove_flag(log_panel,LV_OBJ_FLAG_HIDDEN);
     if(view==VIEW_TOOLS) lv_obj_remove_flag(tools_panel,LV_OBJ_FLAG_HIDDEN);
+    if(view==VIEW_THREADS && !threads_panel) create_threads(lv_screen_active());
+    if(view!=VIEW_THREADS && threads_panel) { lv_obj_delete(threads_panel);threads_panel=NULL; }
     if(view==VIEW_PROGRAM) {
         if(!program_panel)create_program_view(lv_screen_active());
         lv_obj_remove_flag(program_panel,LV_OBJ_FLAG_HIDDEN);
@@ -383,7 +500,7 @@ static void apply_view(void) {
         firmware_view_update(&firmware_view,&firmware_info);
     }
     for(unsigned i=0;i<6;i++) {
-        bool selected=(i==0 && view==VIEW_HOME)||(i==1 && view==VIEW_PROGRAM)||(i==4 && view==VIEW_DIAGNOSTICS)||(i==5 && view==VIEW_LOG)||(i==2 && view==VIEW_TOOLS)||
+        bool selected=(i==0 && view==VIEW_HOME)||(i==1 && view==VIEW_PROGRAM)||(i==4 && view==VIEW_DIAGNOSTICS)||(i==5 && view==VIEW_LOG)||(i==2 && (view==VIEW_TOOLS || view==VIEW_THREADS))||
             (i==3 && (view==VIEW_WIFI || view==VIEW_SETTINGS || view==VIEW_FIRMWARE));
         lv_obj_set_style_bg_opa(navigation[i],selected?LV_OPA_COVER:LV_OPA_TRANSP,0);
         lv_obj_set_style_border_opa(navigation[i],selected?LV_OPA_COVER:LV_OPA_TRANSP,0);
@@ -459,7 +576,8 @@ static void create_views(lv_obj_t *root) {
     }
     log_page_label=label(log_panel,"",170,309,364);lv_obj_set_style_text_align(log_page_label,LV_TEXT_ALIGN_CENTER,0);
     wifi_panel=wifi_view_create(root);lv_obj_add_flag(wifi_panel,LV_OBJ_FLAG_HIDDEN);
-    tools_panel=tools_view_create(root);lv_obj_add_flag(tools_panel,LV_OBJ_FLAG_HIDDEN);
+    tools_panel=tools_view_create(root,nav_event,(void *)(uintptr_t)VIEW_THREADS);
+    lv_obj_add_flag(tools_panel,LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(diag_panel,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(log_panel,LV_OBJ_FLAG_HIDDEN);
 }
 static void refresh_diagnostics(void) {
@@ -534,6 +652,7 @@ static void refresh_journal(void) {
     }
 }
 void dashboard_create(void) {
+    threads_panel=NULL;threads_group=threads_page=0;threads_dirty=false;
     settings_panel=NULL;firmware_view=(firmware_view_t){0};firmware_info_reset(&firmware_info);
     program_panel=NULL;program_intent=-1;program_busy=false;program_count=0;
     zero_requested=zero_close=false;zero_dialog=NULL;
@@ -783,6 +902,7 @@ void dashboard_update(void) {
         }
     }
     apply_view();
+    if(threads_panel && threads_dirty)refresh_threads();
     if(program_panel)update_program_view();
     bool was_connected=model.connected;
     model_tick(&model,lv_tick_get());
