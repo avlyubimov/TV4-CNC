@@ -10,8 +10,12 @@
 
 enum { POLL_MS = 10, DISCARD_AFTER_MS = 50, WORKER_STACK_BYTES = 3072 };
 static const char *const TAG = "can_link";
+typedef struct {
+    tv4_can_heartbeat link;
+    diag_can_snapshot diagnostics;
+} can_snapshot;
 static StaticQueue_t queue_state;
-static uint8_t queue_storage[sizeof(tv4_can_heartbeat)];
+static uint8_t queue_storage[sizeof(can_snapshot)];
 static QueueHandle_t snapshot_queue;
 
 static uint32_t clock_ms(void)
@@ -19,20 +23,41 @@ static uint32_t clock_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
+static void copy_driver_diagnostics(diag_can_snapshot *snapshot, const twai_status_info_t *status)
+{
+    switch (status->state) {
+    case TWAI_STATE_RUNNING: snapshot->state = DIAG_CAN_RUNNING; break;
+    case TWAI_STATE_STOPPED: snapshot->state = DIAG_CAN_STOPPED; break;
+    case TWAI_STATE_BUS_OFF: snapshot->state = DIAG_CAN_BUS_OFF; break;
+    case TWAI_STATE_RECOVERING: snapshot->state = DIAG_CAN_RECOVERING; break;
+    default: snapshot->state = DIAG_CAN_UNAVAILABLE; break;
+    }
+    snapshot->bus_errors = status->bus_error_count;
+    snapshot->rx_errors = status->rx_error_counter;
+    snapshot->rx_missed = status->rx_missed_count;
+    snapshot->rx_overruns = status->rx_overrun_count;
+}
+
 static void worker(void *unused)
 {
     (void)unused;
-    tv4_can_heartbeat link = {0};
+    can_snapshot snapshot = {0};
+    tv4_can_heartbeat *link = &snapshot.link;
     uint32_t previous_poll = clock_ms();
     uint32_t dropped = 0, overrun = 0;
     bool had_link = false;
     for (;;) {
         uint32_t now = clock_ms();
         twai_status_info_t status;
-        if (twai_get_status_info(&status) != ESP_OK) {
-            link = (tv4_can_heartbeat){0};
+        bool driver_available = twai_get_status_info(&status) == ESP_OK;
+        if (driver_available)
+            copy_driver_diagnostics(&snapshot.diagnostics, &status);
+        else
+            snapshot.diagnostics.state = DIAG_CAN_UNAVAILABLE;
+        if (!driver_available) {
+            *link = (tv4_can_heartbeat){0};
         } else if (status.state != TWAI_STATE_RUNNING) {
-            link = (tv4_can_heartbeat){0};
+            *link = (tv4_can_heartbeat){0};
             if (status.state == TWAI_STATE_BUS_OFF)
                 (void)twai_initiate_recovery();
             else if (status.state == TWAI_STATE_STOPPED)
@@ -41,7 +66,7 @@ static void worker(void *unused)
                    status.rx_missed_count != dropped || status.rx_overrun_count != overrun) {
             /* Legacy TWAI frames have no receive timestamp. Discard buffered
              * frames after a scheduling stall or RX overflow, never re-age them. */
-            link = (tv4_can_heartbeat){0};
+            *link = (tv4_can_heartbeat){0};
             (void)twai_clear_receive_queue();
             dropped = status.rx_missed_count;
             overrun = status.rx_overrun_count;
@@ -49,18 +74,21 @@ static void worker(void *unused)
             twai_message_t frame;
             if (twai_receive(&frame, 0) == ESP_OK &&
                 !frame.extd && !frame.rtr && frame.identifier == TV4_CAN_HEARTBEAT_ID) {
-                if (tv4_can_heartbeat_valid(frame.data, frame.data_length_code))
-                    tv4_can_heartbeat_observe(&link, frame.data[1], now);
-                else
-                    link = (tv4_can_heartbeat){0};
+                if (tv4_can_heartbeat_valid(frame.data, frame.data_length_code)) {
+                    diag_increment(&snapshot.diagnostics.heartbeat_frames);
+                    tv4_can_heartbeat_observe(link, frame.data[1], now);
+                } else {
+                    diag_increment(&snapshot.diagnostics.invalid_frames);
+                    *link = (tv4_can_heartbeat){0};
+                }
             }
         }
         /* Clear expired state even with no traffic, so a clock wrap cannot
          * make a heartbeat from a previous 49-day interval current again. */
-        if (link.seen && now - link.last_ms >= TV4_CAN_HEARTBEAT_TIMEOUT_MS)
-            link = (tv4_can_heartbeat){0};
-        xQueueOverwrite(snapshot_queue, &link);
-        bool online = tv4_can_heartbeat_online(&link, now);
+        if (link->seen && now - link->last_ms >= TV4_CAN_HEARTBEAT_TIMEOUT_MS)
+            *link = (tv4_can_heartbeat){0};
+        xQueueOverwrite(snapshot_queue, &snapshot);
+        bool online = tv4_can_heartbeat_online(link, now);
         if (online != had_link) {
             ESP_LOGI(TAG, "F407 heartbeat %s", online ? "up" : "lost");
             had_link = online;
@@ -92,7 +120,7 @@ bool tv4_hmi_can_start(void)
     bool mapped = board_rev12_select_can(true) == ESP_OK;
     bool started = mapped && twai_start() == ESP_OK;
     if (started) {
-        snapshot_queue = xQueueCreateStatic(1, sizeof(tv4_can_heartbeat),
+        snapshot_queue = xQueueCreateStatic(1, sizeof(can_snapshot),
                                             queue_storage, &queue_state);
         if (snapshot_queue && xTaskCreate(worker, "can_link", WORKER_STACK_BYTES,
                                           NULL, 4, NULL) == pdPASS)
@@ -108,7 +136,15 @@ bool tv4_hmi_can_start(void)
 
 bool tv4_hmi_can_online(void)
 {
-    tv4_can_heartbeat link;
-    return snapshot_queue && xQueuePeek(snapshot_queue, &link, 0) == pdTRUE &&
-           tv4_can_heartbeat_online(&link, clock_ms());
+    can_snapshot snapshot;
+    return snapshot_queue && xQueuePeek(snapshot_queue, &snapshot, 0) == pdTRUE &&
+           tv4_can_heartbeat_online(&snapshot.link, clock_ms());
+}
+
+diag_can_snapshot tv4_hmi_can_diagnostics(void)
+{
+    can_snapshot snapshot;
+    if (snapshot_queue && xQueuePeek(snapshot_queue, &snapshot, 0) == pdTRUE)
+        return snapshot.diagnostics;
+    return (diag_can_snapshot){.state = DIAG_CAN_UNAVAILABLE};
 }

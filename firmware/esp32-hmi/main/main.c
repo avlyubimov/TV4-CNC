@@ -216,6 +216,9 @@ void app_main(void) {
 #endif
             dashboard_set_device_time((uint64_t)(esp_timer_get_time()/1000000),panel_clock_read());
             diag_record_t *r=&diagnostics->record;
+#if CONFIG_TV4_CAN_HEARTBEAT
+            r->can=tv4_hmi_can_diagnostics();
+#endif
             r->resources_valid=true;r->display_errors=display_errors;
 #if CONFIG_TV4_OTA_ENABLED
             uint32_t memory_revision=tv4_ota_memory_scope_revision();

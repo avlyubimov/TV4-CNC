@@ -62,8 +62,16 @@ static lv_obj_t *log_time[JOURNAL_PAGE_SIZE], *log_event[JOURNAL_PAGE_SIZE], *lo
 static uint32_t metrics_revision, rendered_metrics, measured_fps, free_bytes;
 static bool metrics_valid;
 static lv_obj_t *resource_panel,*diag_left,*diag_right,*resource_lines[5];
-static bool resource_view,resource_requested;
-static void resource_request(lv_event_t *ev) { (void)ev;resource_requested=true; }
+enum { CAN_COUNTERS=6 };
+typedef enum { DIAG_OVERVIEW, DIAG_RESOURCES, DIAG_CAN } diagnostics_page;
+static diagnostics_page diag_page,requested_diag_page;
+static bool diag_page_requested;
+static lv_obj_t *diag_fixture,*diag_can_panel,*diag_can_state_label,*diag_can_link_label;
+static lv_obj_t *diag_toggles[2],*diag_can_values[CAN_COUNTERS];
+static void diag_page_request(lv_event_t *event) {
+    requested_diag_page=(diagnostics_page)(uintptr_t)lv_event_get_user_data(event);
+    diag_page_requested=true;
+}
 
 static lv_obj_t *override_slider, *override_value;
 static bool override_pending;
@@ -589,12 +597,19 @@ static void create_views(lv_obj_t *root) {
     lv_obj_t *title=label(diag_panel,tr(0,S_DIAG),14,10,670); lv_obj_set_style_text_font(title,&tv4_ru_20,0);
     muted(label(diag_panel,tr(0,S_DIAG_SUB),14,40,330));
 #ifdef ESP_PLATFORM
-    muted(label(diag_panel,tr(0,S_DEVICE_PLATFORM),356,40,335));
+    muted(label(diag_panel,tr(0,S_DEVICE_PLATFORM),201,40,218));
 #else
-    muted(label(diag_panel,tr(0,S_HOST_PLATFORM),356,40,335));
+    muted(label(diag_panel,tr(0,S_HOST_PLATFORM),201,40,218));
 #endif
-    lv_obj_t *toggle=button(diag_panel,S_RESOURCES,-1,546,5,145,32,false);
-    lv_obj_add_event_cb(toggle,resource_request,LV_EVENT_CLICKED,NULL);
+    diag_toggles[0]=button(diag_panel,S_RESOURCES,-1,546,5,145,44,false);
+    diag_toggles[1]=button(diag_panel,S_DIAG_CAN,-1,438,5,98,44,false);
+    for(unsigned i=0;i<2;i++) {
+        lv_obj_t *toggle=diag_toggles[i];
+        lv_obj_add_flag(toggle,LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_bg_color(toggle,lv_color_hex(0x008adf),LV_STATE_CHECKED);
+        lv_obj_set_style_bg_grad_color(toggle,lv_color_hex(0x0052a4),LV_STATE_CHECKED);
+        lv_obj_add_event_cb(toggle,diag_page_request,LV_EVENT_CLICKED,(void *)(uintptr_t)(DIAG_RESOURCES+i));
+    }
     resource_panel=panel(diag_panel,14,68,677,115,0x1a2935);
     for(unsigned i=0;i<5;i++) {
         resource_lines[i]=label(resource_panel,"",10,6+(int)i*21,653);
@@ -609,12 +624,17 @@ static void create_views(lv_obj_t *root) {
     lv_obj_t *right=diag_right=panel(diag_panel,356,68,335,115,0x1a2935);
     muted(label(right,tr(0,S_METRICS),12,9,310));
     diag_frames=label(right,"",12,34,310);diag_heap=label(right,"",12,58,310);diag_latency=label(right,"",12,82,310);
-    muted(label(diag_panel,tr(0,S_TESTS),14,196,674));
+    diag_fixture=lv_obj_create(diag_panel);
+    lv_obj_remove_style_all(diag_fixture);
+    lv_obj_remove_flag(diag_fixture,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(diag_fixture,0,186);
+    lv_obj_set_size(diag_fixture,705,161);
+    muted(label(diag_fixture,tr(0,S_TESTS),14,10,674));
     string_id captions[]={S_TEST_BREAK,S_TEST_CONNECT,S_TEST_EMERGENCY,S_TEST_TOUCH,S_TEST_DISPLAY,S_ACK,S_NEW_SIM};
     event_t events[]={EV_DISCONNECT,EV_CONNECT,EV_EMERGENCY,EV_TOUCH_FAULT,EV_DISPLAY_FAULT,EV_ACK,EV_NEW_SIM};
-    for(unsigned i=0;i<7;i++) button(diag_panel,captions[i],events[i],14+(i%4)*172,222+(i/4)*52,160,40,false);
-    muted(label(diag_panel,tr(0,S_NO_COMMANDS),530,286,160));
-    muted(label(diag_panel,tr(0,S_ACK_HINT),14,328,674));
+    for(unsigned i=0;i<7;i++) button(diag_fixture,captions[i],events[i],14+(i%4)*172,36+(i/4)*52,160,40,false);
+    muted(label(diag_fixture,tr(0,S_NO_COMMANDS),530,100,160));
+    muted(label(diag_fixture,tr(0,S_ACK_HINT),14,142,674));
     log_panel=panel(root,89,56,705,347,0x14212b);
     title=label(log_panel,tr(0,S_LOG),14,10,408); lv_obj_set_style_text_font(title,&tv4_ru_20,0);
     muted(label(log_panel,tr(0,S_JOURNAL_SUB),14,40,408));
@@ -657,8 +677,46 @@ static void create_views(lv_obj_t *root) {
     lv_obj_add_flag(tools_panel,LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(diag_panel,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(log_panel,LV_OBJ_FLAG_HIDDEN);
 }
+static void create_can_diagnostics(void) {
+    diag_can_panel=panel(diag_panel,14,68,677,263,0x1a2935);
+    diag_can_state_label=label(diag_can_panel,"",17,13,640);
+    lv_obj_set_style_text_font(diag_can_state_label,&tv4_ru_20,0);
+    diag_can_link_label=label(diag_can_panel,"",17,52,640);
+    lv_obj_set_style_text_font(diag_can_link_label,&tv4_ru_14,0);
+    static const string_id titles[]={S_DIAG_CAN_RX,S_DIAG_CAN_INVALID,S_DIAG_CAN_ERRORS,
+                                     S_DIAG_CAN_REC,S_DIAG_CAN_MISSED,S_DIAG_CAN_OVERRUN};
+    for(unsigned i=0;i<CAN_COUNTERS;i++) {
+        lv_obj_t *card=panel(diag_can_panel,16+217*(int)(i%3),85+82*(int)(i/3),211,74,0x192b3c);
+        muted(label(card,tr(NULL,titles[i]),11,10,188));
+        diag_can_values[i]=label(card,"",11,33,189);
+        lv_obj_set_style_text_font(diag_can_values[i],&tv4_ru_20,0);
+    }
+}
+
+static void refresh_can_diagnostics(const diag_can_snapshot *stats) {
+    static const string_id names[]={
+        [DIAG_CAN_DISABLED]=S_DIAG_CAN_DISABLED,[DIAG_CAN_UNAVAILABLE]=S_DIAG_CAN_UNAVAILABLE,
+        [DIAG_CAN_RUNNING]=S_DIAG_CAN_RUNNING,[DIAG_CAN_STOPPED]=S_DIAG_CAN_STOPPED,
+        [DIAG_CAN_BUS_OFF]=S_DIAG_CAN_BUS_OFF,[DIAG_CAN_RECOVERING]=S_DIAG_CAN_RECOVERY,
+    };
+    lv_label_set_text_fmt(diag_can_state_label,tr(NULL,S_DIAG_CAN_STATE),tr(NULL,names[stats->state]));
+    lv_label_set_text_fmt(diag_can_link_label,tr(NULL,S_DIAG_CAN_LINK),tr(NULL,controller_online?S_LINK_UP:S_LINK_DOWN));
+    lv_obj_set_style_text_color(diag_can_link_label,lv_color_hex(controller_online?0x71e397:0xa7c4d8),0);
+    const uint32_t counts[]={stats->heartbeat_frames,stats->invalid_frames,stats->bus_errors,
+                            stats->rx_errors,stats->rx_missed,stats->rx_overruns};
+    bool available=stats->state!=DIAG_CAN_UNAVAILABLE && stats->state!=DIAG_CAN_DISABLED;
+    for(unsigned i=0;i<CAN_COUNTERS;i++) {
+        if(available)lv_label_set_text_fmt(diag_can_values[i],"%lu",(unsigned long)counts[i]);
+        else lv_label_set_text_static(diag_can_values[i],tr(NULL,S_TELEMETRY_UNAVAILABLE));
+    }
+}
+
 static void refresh_diagnostics(void) {
     const diag_record_t *r=&diagnostics.record;
+    if(diag_page==DIAG_CAN) {
+        refresh_can_diagnostics(&r->can);
+        return;
+    }
     if(r->resources_valid) {
         lv_label_set_text_fmt(resource_lines[0],tr(NULL,S_DIAG_MEM),(unsigned long)(r->internal_free/1024),(unsigned long)(r->internal_min/1024),(unsigned long)(r->internal_largest/1024));
         lv_label_set_text_fmt(resource_lines[1],tr(NULL,S_DIAG_PSRAM),(unsigned long)(r->psram_free/1024),(unsigned long)(r->psram_min/1024),(unsigned long)(r->psram_total/1024));
@@ -841,7 +899,7 @@ void dashboard_create(void) {
     program_list_previous=program_list_next=false;
     zero_requested=zero_close=false;zero_dialog=NULL;
     override_pending=false;
-    resource_view=resource_requested=false;
+    diag_can_panel=NULL;diag_page=DIAG_OVERVIEW;diag_page_requested=false;
     diagnostics_init(&diagnostics,lv_tick_get());
     wifi_online=false;log_links_only=false;log_pages=1;
     model_init(&model); read_pos=write_pos=used=0; pending_fault=EV_STEP; dropped_events=0; view_valid=false; view=VIEW_HOME; view_requested=false; home_count=log_page=0; metrics_valid=false; metrics_revision=rendered_metrics=0;
@@ -967,15 +1025,18 @@ void dashboard_set_wifi_link(bool online)
 
 void dashboard_update(void) {
     if(view==VIEW_FIRMWARE) {tv4_update_snapshot update;tv4_ota_service_snapshot(&update);firmware_view_ota_update(&firmware_view,&update);}
-    if(resource_requested) {
-        resource_view=!resource_view;resource_requested=false;view_valid=false;
-        if(resource_view) {
-            lv_obj_remove_flag(resource_panel,LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(diag_left,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(diag_right,LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(resource_panel,LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(diag_left,LV_OBJ_FLAG_HIDDEN);lv_obj_remove_flag(diag_right,LV_OBJ_FLAG_HIDDEN);
-        }
+    if(diag_page_requested) {
+        diag_page=diag_page==requested_diag_page?DIAG_OVERVIEW:requested_diag_page;
+        diag_page_requested=false;
+        view_valid=false;
+        if(diag_page==DIAG_CAN && !diag_can_panel)create_can_diagnostics();
+        if(diag_can_panel)lv_obj_update_flag(diag_can_panel,LV_OBJ_FLAG_HIDDEN,diag_page!=DIAG_CAN);
+        lv_obj_update_flag(diag_fixture,LV_OBJ_FLAG_HIDDEN,diag_page==DIAG_CAN);
+        lv_obj_update_flag(resource_panel,LV_OBJ_FLAG_HIDDEN,diag_page!=DIAG_RESOURCES);
+        lv_obj_update_flag(diag_left,LV_OBJ_FLAG_HIDDEN,diag_page!=DIAG_OVERVIEW);
+        lv_obj_update_flag(diag_right,LV_OBJ_FLAG_HIDDEN,diag_page!=DIAG_OVERVIEW);
+        lv_obj_set_state(diag_toggles[0],LV_STATE_CHECKED,diag_page==DIAG_RESOURCES);
+        lv_obj_set_state(diag_toggles[1],LV_STATE_CHECKED,diag_page==DIAG_CAN);
     }
     apply_view();
     if(threads_panel && threads_dirty)refresh_threads();

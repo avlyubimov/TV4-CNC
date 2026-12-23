@@ -775,7 +775,28 @@ int main(int argc,char **argv) {
     metrics->internal_largest=160000;metrics->psram_total=8388608;metrics->psram_free=6200000;
     metrics->psram_min=5900000;metrics->owner_stack=2048;metrics->touch_stack=1900;metrics->wifi_stack=3000;
     lv_tick_inc(1000);dashboard_update();check_dashboard_layout(root);save_frame("diagnostics-resources");
-    press(root,S_RESOURCES);
+    press(root,S_DIAG_CAN);
+    assert(has_label(root,"TWAI · профиль выключен") && !find_button(root,tr(NULL,S_TEST_CONNECT)));
+    assert(lv_obj_has_flag(find_button(root,tr(NULL,S_DIAG_CAN)),LV_OBJ_FLAG_CLICKABLE));
+    metrics->can=(diag_can_snapshot){.state=DIAG_CAN_RUNNING,.heartbeat_frames=1702,
+        .invalid_frames=4,.bus_errors=17,.rx_errors=23,.rx_missed=UINT32_MAX,.rx_overruns=8};
+    dashboard_set_controller_link(true);
+    lv_tick_inc(1000);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"TWAI · работает") && has_label(root,"Heartbeat · подключён"));
+    assert(has_label(root,"1702") && has_label(root,"4294967295") && has_label(root,"23"));
+    save_frame("diagnostics-can");
+
+    dashboard_set_controller_link(false);
+    lv_tick_inc(1000);dashboard_update();
+    assert(has_label(root,"Heartbeat · нет связи") && has_label(root,"TWAI · работает"));
+    metrics->can.state=DIAG_CAN_BUS_OFF;
+    lv_tick_inc(1000);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"TWAI · bus-off"));
+    metrics->can.state=DIAG_CAN_UNAVAILABLE;
+    lv_tick_inc(1000);dashboard_update();
+    assert(has_label(root,"TWAI · данные недоступны") && !has_label(root,"1702"));
+    press(root,S_DIAG_CAN);
+    assert(!has_label(root,"TWAI · данные недоступны") && find_button(root,tr(NULL,S_TEST_CONNECT)));
     press(root,S_ACK); assert(dashboard_snapshot().mode==HOLD);
     press(root,S_NEW_SIM); assert(dashboard_snapshot().mode==SIMULATION);
     press(root,S_TEST_CONNECT); assert(dashboard_snapshot().connected);
