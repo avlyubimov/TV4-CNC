@@ -2,7 +2,9 @@
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
 #endif
-#if defined(ESP_PLATFORM) && CONFIG_TV4_BOARD_REV12
+/* Dedicated diagnostics have their own network schedule and memory windows. */
+#if defined(ESP_PLATFORM) && CONFIG_TV4_BOARD_REV12 && \
+    !CONFIG_TV4_MEMORY_BENCH && !CONFIG_TV4_UTC_TLS_BENCH && !CONFIG_TV4_OTA_MEMORY_DIAGNOSTICS
 #include "panel_time.h"
 #include "esp_random.h"
 #include "esp_timer.h"
