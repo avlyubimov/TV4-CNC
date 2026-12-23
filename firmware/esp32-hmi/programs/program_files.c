@@ -3,12 +3,11 @@
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <sys/stat.h>
 
-enum { DIR_ENTRY_LIMIT = 256, PREVIEW_READ_LIMIT = 2048 };
+enum { DIR_ENTRY_LIMIT = 256 };
 
 static int name_order(const char *a, const char *b)
 {
@@ -35,21 +34,48 @@ static bool file_name_valid(const char *name)
                          !name_order(extension, ".tap") || !name_order(extension, ".gcode"));
 }
 
-static int compare_names(const void *a, const void *b)
+static int compare_names(const char *a, const char *b)
 {
     int order = name_order(a, b);
     return order ? order : strcmp(a, b);
 }
 
-static program_status list_files(const char *root, program_result *result)
+static void keep_file(program_result *result, const char *name, bool before)
 {
+    unsigned count = result->list.count;
+    char (*names)[PROGRAM_NAME_SIZE] = result->list.names;
+    if (count == PROGRAM_LIST_CAPACITY) {
+        if (before) {
+            result->list.previous = true;
+            if (compare_names(name, names[0]) < 0) return;
+            memmove(names, names + 1, (count - 1) * sizeof(*names));
+        } else {
+            result->list.next = true;
+            if (compare_names(name, names[count - 1]) > 0) return;
+        }
+        count--;
+    }
+    unsigned position = count;
+    while (position && compare_names(name, names[position - 1]) < 0) {
+        memcpy(names[position], names[position - 1], sizeof(*names));
+        position--;
+    }
+    strcpy(names[position], name);
+    result->list.count = count + 1;
+}
+
+static program_status list_files(const char *root, const program_request *request, program_result *result)
+{
+    bool anchored = request->name[0] != '\0';
+    if ((anchored && !file_name_valid(request->name)) || (request->before && !anchored))
+        return PROGRAM_FILE_CHANGED;
     DIR *dir = opendir(root);
     if (!dir)
         return PROGRAM_READ_ERROR;
 
     program_status status = PROGRAM_OK;
     unsigned examined = 0;
-    for (; examined < DIR_ENTRY_LIMIT; ++examined) {
+    for (; examined <= DIR_ENTRY_LIMIT; ++examined) {
         errno = 0;
         struct dirent *entry = readdir(dir);
         if (!entry) {
@@ -57,63 +83,72 @@ static program_status list_files(const char *root, program_result *result)
                 status = PROGRAM_READ_ERROR;
             break;
         }
-        if (entry->d_type != DT_REG || !file_name_valid(entry->d_name))
-            continue;
-        if (result->list.count == PROGRAM_LIST_CAPACITY) {
-            result->list.more = true;
+        if (examined == DIR_ENTRY_LIMIT) {
+            result->list.truncated = true;
             break;
         }
-        strcpy(result->list.names[result->list.count++], entry->d_name);
+        if (entry->d_type != DT_REG || !file_name_valid(entry->d_name)) continue;
+        if (anchored) {
+            int order = compare_names(entry->d_name, request->name);
+            if (request->before && order >= 0) { result->list.next = true; continue; }
+            if (!request->before && order <= 0) { result->list.previous = true; continue; }
+        }
+        keep_file(result, entry->d_name, request->before);
     }
-    if (examined == DIR_ENTRY_LIMIT)
-        result->list.more = true;
     if (closedir(dir) != 0)
         status = PROGRAM_READ_ERROR;
-    if (status == PROGRAM_OK)
-        qsort(result->list.names, result->list.count, sizeof(result->list.names[0]), compare_names);
     return status;
 }
 
-static program_status read_preview(FILE *file, program_result *result)
+static program_status read_preview(FILE *file, program_cursor cursor, program_result *result)
 {
-    unsigned consumed = 0, column = 0, row = 0;
-    bool long_line = false;
-    while (row < PROGRAM_ROWS && consumed < PREVIEW_READ_LIMIT) {
+    if (fseek(file, (long)cursor.offset, SEEK_SET) != 0) return PROGRAM_READ_ERROR;
+    result->preview.first = cursor;
+    for (unsigned row = 0; row < PROGRAM_ROWS; row++) {
         int c = fgetc(file);
-        if (c == EOF)
-            break;
-        ++consumed;
-        if (c == '\r')
-            continue;
-        if (c == '\n') {
-            if (long_line)
-                result->preview.rows[row][PROGRAM_COLUMNS - 2] = '>';
-            row++;
-            column = 0;
-            long_line = false;
-            continue;
-        }
-        if (c != '\t' && (c < 32 || c == 127))
-            return PROGRAM_NOT_TEXT;
-        if (column < PROGRAM_COLUMNS - 1)
+        if (c == EOF) break;
+        result->preview.line[row] = cursor.line;
+        unsigned column = 0;
+        while (c != EOF && c != '\n' && c != '\r' && column < PROGRAM_COLUMNS - 1) {
+            if (c != '\t' && (c < 32 || c == 127)) return PROGRAM_NOT_TEXT;
             result->preview.rows[row][column++] = c == '\t' ? ' ' : c > 126 ? '?' : (char)c;
-        else
-            long_line = true;
+            c = fgetc(file);
+        }
+        result->preview.count++;
+        if (c == '\r') {
+            c = fgetc(file);
+            if (c != EOF && c != '\n' && ungetc(c, file) == EOF) return PROGRAM_READ_ERROR;
+            cursor.line++;
+        } else if (c == '\n') cursor.line++;
+        else if (c != EOF && ungetc(c, file) == EOF) return PROGRAM_READ_ERROR;
     }
-    if (ferror(file))
-        return PROGRAM_READ_ERROR;
-    if (column > 0 && row < PROGRAM_ROWS) {
-        if (long_line || consumed == PREVIEW_READ_LIMIT)
-            result->preview.rows[row][column - 1] = '>';
-        ++row;
-    }
-    result->preview.count = row;
-    result->preview.more = !feof(file) && fgetc(file) != EOF;
+    long offset = ftell(file);
+    if (offset < 0 || offset > INT32_MAX) return PROGRAM_READ_ERROR;
+    result->preview.next = (program_cursor){.offset = (uint32_t)offset, .line = cursor.line};
+    result->preview.more = fgetc(file) != EOF;
     return ferror(file) ? PROGRAM_READ_ERROR : PROGRAM_OK;
 }
 
-static program_status preview_file(const char *root, const char *name, program_result *result)
+static bool file_stamp(const char *path, program_file_stamp *stamp)
 {
+    struct stat info;
+#ifdef ESP_PLATFORM
+    if (stat(path, &info) != 0 || !S_ISREG(info.st_mode)) return false;
+#else
+    if (lstat(path, &info) != 0 || !S_ISREG(info.st_mode)) return false;
+#endif
+    if (info.st_size < 0 || info.st_size > INT32_MAX) return false;
+    *stamp = (program_file_stamp){.size = (uint32_t)info.st_size, .modified = info.st_mtime};
+    return true;
+}
+
+static bool same_stamp(program_file_stamp a, program_file_stamp b) {
+    return a.size == b.size && a.modified == b.modified;
+}
+
+static program_status preview_file(const char *root, const program_request *request, program_result *result)
+{
+    const char *name = request->name;
     if (!file_name_valid(name))
         return PROGRAM_FILE_CHANGED;
     char path[192];
@@ -121,25 +156,29 @@ static program_status preview_file(const char *root, const char *name, program_r
     if (length < 0 || (size_t)length >= sizeof(path))
         return PROGRAM_FILE_CHANGED;
 
-    struct stat info;
-#ifdef ESP_PLATFORM
-    if (stat(path, &info) != 0 || !S_ISREG(info.st_mode))
-#else
-    if (lstat(path, &info) != 0 || !S_ISREG(info.st_mode))
-#endif
-        return PROGRAM_FILE_CHANGED;
+    program_file_stamp stamp;
+    if (!file_stamp(path, &stamp)) return PROGRAM_FILE_CHANGED;
+    program_cursor cursor = request->cursor;
+    if (cursor.line) {
+        if (!same_stamp(stamp, request->stamp) || cursor.offset > stamp.size ||
+            cursor.line > cursor.offset + 1) return PROGRAM_FILE_CHANGED;
+    } else cursor = (program_cursor){.line = 1};
+    result->preview.stamp = stamp;
     FILE *file = fopen(path, "rb");
     if (!file)
         return PROGRAM_READ_ERROR;
 
     strcpy(result->preview.name, name);
-    program_status status = read_preview(file, result);
-    return fclose(file) == 0 ? status : PROGRAM_READ_ERROR;
+    program_status status = read_preview(file, cursor, result);
+    if (fclose(file) != 0) return PROGRAM_READ_ERROR;
+    if (status == PROGRAM_OK && (!file_stamp(path, &stamp) || !same_stamp(stamp, result->preview.stamp)))
+        return PROGRAM_FILE_CHANGED;
+    return status;
 }
 
 void program_read_files(const char *root, const program_request *request, program_result *result)
 {
     *result = (program_result){.kind = request->kind};
-    result->status = request->kind == PROGRAM_LIST ? list_files(root, result) :
-                     preview_file(root, request->name, result);
+    result->status = request->kind == PROGRAM_LIST ? list_files(root, request, result) :
+                     preview_file(root, request, result);
 }

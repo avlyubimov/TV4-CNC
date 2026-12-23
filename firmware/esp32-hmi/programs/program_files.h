@@ -3,13 +3,26 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { PROGRAM_LIST_CAPACITY = 8, PROGRAM_NAME_SIZE = 64, PROGRAM_ROWS = 10, PROGRAM_COLUMNS = 64 };
+enum { PROGRAM_LIST_CAPACITY = 4, PROGRAM_NAME_SIZE = 64, PROGRAM_ROWS = 10, PROGRAM_COLUMNS = 23 };
 typedef enum {
     PROGRAM_LIST, PROGRAM_PREVIEW,
 } program_request_kind;
 typedef struct {
+    uint32_t offset;
+    uint32_t line;
+} program_cursor;
+typedef struct {
+    uint32_t size;
+    int64_t modified;
+} program_file_stamp;
+typedef struct {
     program_request_kind kind;
+    /* File name for preview or an exclusive boundary for directory paging. */
     char name[PROGRAM_NAME_SIZE];
+    bool before;
+    /* A zero line opens a file. A known cursor requires the original stamp. */
+    program_cursor cursor;
+    program_file_stamp stamp;
 } program_request;
 typedef enum {
     PROGRAM_OK, PROGRAM_UNAVAILABLE, PROGRAM_CARD_ERROR, PROGRAM_READ_ERROR,
@@ -21,13 +34,16 @@ typedef struct {
     union {
         struct {
             unsigned count;
-            bool more;
+            bool previous, next, truncated;
             char names[PROGRAM_LIST_CAPACITY][PROGRAM_NAME_SIZE];
         } list;
         struct {
             char name[PROGRAM_NAME_SIZE];
             unsigned count;
             bool more;
+            program_cursor first, next;
+            program_file_stamp stamp;
+            uint32_t line[PROGRAM_ROWS];
             char rows[PROGRAM_ROWS][PROGRAM_COLUMNS];
         } preview;
     };
