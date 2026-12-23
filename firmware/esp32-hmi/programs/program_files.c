@@ -4,18 +4,41 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 #include <sys/stat.h>
 
 enum { DIR_ENTRY_LIMIT = 256, STORAGE_PATH_SIZE = 256 };
 
+/* ASCII and the two-byte Unicode block containing the Russian alphabet. */
+static int next_name_character(const char **text)
+{
+    unsigned first = (unsigned char)**text;
+    if (!first) return 0;
+    ++*text;
+    if (first < 0x80) return (int)first;
+
+    unsigned second = (unsigned char)**text;
+    if ((first != 0xd0 && first != 0xd1) || second < 0x80 || second > 0xbf)
+        return -1;
+    ++*text;
+    return (int)((first & 31u) * 64u + (second & 63u));
+}
+
+static int sort_key(int c)
+{
+    if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    if (c >= 0x0410 && c <= 0x042f) c += 32;
+    /* Ё sorts after Е. Even keys leave a place between Е and Ж. */
+    if (c == 0x0401 || c == 0x0451) return 2 * 0x0435 + 1;
+    return 2 * c;
+}
+
 static int name_order(const char *a, const char *b)
 {
-    while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
-        ++a;
-        ++b;
+    for (;;) {
+        int first = sort_key(next_name_character(&a));
+        int second = sort_key(next_name_character(&b));
+        if (first != second || !first) return first - second;
     }
-    return tolower((unsigned char)*a) - tolower((unsigned char)*b);
 }
 
 static bool component_valid(const char *name)
@@ -23,10 +46,11 @@ static bool component_valid(const char *name)
     size_t length = strnlen(name, PROGRAM_NAME_SIZE);
     if (length == 0 || length == PROGRAM_NAME_SIZE || name[0] == '.')
         return false;
-    for (size_t i = 0; i < length; i++) {
-        char c = name[i];
+    int c;
+    while ((c = next_name_character(&name)) != 0) {
         if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-              c == '.' || c == '_' || c == '-' || c == ' '))
+              c == '.' || c == '_' || c == '-' || c == ' ' ||
+              (c >= 0x0410 && c <= 0x044f) || c == 0x0401 || c == 0x0451))
             return false;
     }
     return true;

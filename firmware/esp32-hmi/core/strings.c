@@ -128,7 +128,7 @@ static const char *const ru[S_COUNT]={
  "Траектория", "К тексту", "G0 · серый   G1/G2/G3 · голубой", "Координаты программы X/Z · отрезков: %u",
  "Для графика нужны две точки X/Z", "Команда вне набора · строка %u", "Ошибка синтаксиса · строка %u",
  "Файл превышает 64 КиБ", "Предел графика · строка %u",
- "Карта памяти", "Уровень выше", "Путь длиннее 127 символов"};
+ "Карта памяти", "Уровень выше", "Путь длиннее 127 байт"};
 const char *tr(const char *locale, string_id id) {
     (void)locale; /* Reserved locale interface: all missing locales fall back to RU. */
     return id>=0 && id<S_COUNT ? ru[id] : ru[S_FAULT];
