@@ -311,7 +311,7 @@ static void refresh_thread_detail(void) {
     lv_label_set_text_static(threads_designation,row->size);
     lv_label_set_text_fmt(threads_pitch,"%u,%03u",pitch/1000u,pitch%1000u);
     lv_label_set_text_fmt(threads_travel,"%u,%03u",travel/1000u,travel%1000u);
-    if(threads_group==THREAD_PIPE)lv_label_set_text_fmt(threads_options,"%u TPI",value);
+    if(threads_group==THREAD_PIPE)lv_label_set_text_fmt(threads_options,"%s · %u",tr(NULL,S_THREADS_TPI),value);
     else lv_label_set_text_static(threads_options,tr(NULL,S_THREADS_PITCH_OPTIONS));
     for(unsigned i=0;i<THREAD_VARIANTS;i++) {
         lv_obj_t *button=threads_variants[i];

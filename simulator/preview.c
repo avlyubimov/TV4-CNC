@@ -281,7 +281,7 @@ static void thread_reference_preview(lv_obj_t *root) {
     press(root,S_THREADS_PIPE);
     assert(has_label(root,"G 1/8") && has_label(root,"0,907"));
     press_text(root,"G 1/4");
-    assert(has_label(root,"19 TPI") && has_label(root,"1,337") && has_label(root,"13,368"));
+    assert(has_label(root,"Ниток/дюйм · 19") && has_label(root,"1,337") && has_label(root,"13,368"));
     assert(!find_button(root,"UNF · 28 TPI"));
     press(root,S_THREADS_BACK);
     assert(dashboard_get_view()==VIEW_TOOLS && lv_obj_get_child_count(root)==children);
