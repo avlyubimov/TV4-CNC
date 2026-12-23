@@ -5,6 +5,7 @@
 #include "wifi_view.h"
 #include "firmware_view.h"
 #include "program_storage.h"
+#include "panel_time.h"
 #include <string.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -16,7 +17,8 @@ LV_FONT_DECLARE(tv4_digits_32);
 static model_t model, rendered;
 static diagnostics_t diagnostics;
 static lv_obj_t *panel_clock,*clock_caption,*temperature,*voltage;
-static uint64_t displayed_uptime_minutes;
+static uint64_t displayed_time_minutes;
+static bool displayed_wall_clock;
 diagnostics_t *dashboard_diagnostics(void) { return &diagnostics; }
 static bool view_valid;
 static dashboard_view_t view, pending_view;
@@ -796,10 +798,11 @@ void dashboard_create(void) {
     voltage=label(s,"24.1 В",326,434,102);
     lv_obj_set_style_text_font(voltage,&tv4_ru_14,0);
     line(s,432,420,1,29);
-    displayed_uptime_minutes=UINT64_MAX;
-    clock_caption=label(s,tr(NULL,S_DATE),448,417,140);muted(clock_caption);
-    panel_clock=label(s,"18:24",448,433,140);
-    lv_obj_set_style_text_font(panel_clock,&tv4_ru_14,0);
+    displayed_time_minutes=UINT64_MAX;
+    displayed_wall_clock=false;
+    clock_caption=label(s,tr(NULL,S_UPTIME),448,415,140);muted(clock_caption);
+    panel_clock=label(s,"--:--",448,432,140);
+    lv_obj_set_style_text_font(panel_clock,&tv4_ru_20,0);
     /* Hazard stripes are decorative; a screen STOP is never a safety E-stop. */
     lv_obj_t *hazard=panel(s,607,413,187,49,0xdec028);
     lv_obj_set_style_bg_grad_color(hazard,lv_color_hex(0xb6900a),0);
@@ -815,19 +818,27 @@ void dashboard_create(void) {
     lv_display_add_event_cb(lv_display_get_default(),render_event,LV_EVENT_ALL,NULL);
     dashboard_update();
 }
-void dashboard_set_device_uptime(uint64_t seconds)
+void dashboard_set_device_time(uint64_t uptime_seconds,uint64_t utc_seconds)
 {
-    uint64_t minutes=seconds/60;
-    if(displayed_uptime_minutes==minutes)
+    struct tm local;
+    bool wall_clock=panel_time_almaty(utc_seconds,&local);
+    uint64_t minutes=(wall_clock ? utc_seconds : uptime_seconds)/60;
+    if(displayed_time_minutes==minutes && displayed_wall_clock==wall_clock)
         return;
-    if(displayed_uptime_minutes==UINT64_MAX) {
-        lv_label_set_text_static(clock_caption,tr(NULL,S_UPTIME));
+    if(displayed_time_minutes==UINT64_MAX) {
         lv_label_set_text_static(temperature,tr(NULL,S_TELEMETRY_UNAVAILABLE));
         lv_label_set_text_static(voltage,tr(NULL,S_TELEMETRY_UNAVAILABLE));
         muted(temperature);
         muted(voltage);
     }
-    displayed_uptime_minutes=minutes;
+    displayed_time_minutes=minutes;
+    displayed_wall_clock=wall_clock;
+    if(wall_clock) {
+        lv_label_set_text_fmt(panel_clock,"%02d:%02d",local.tm_hour,local.tm_min);
+        lv_label_set_text_fmt(clock_caption,"%02d.%02d.%04d",local.tm_mday,local.tm_mon+1,local.tm_year+1900);
+        return;
+    }
+    lv_label_set_text_static(clock_caption,tr(NULL,S_UPTIME));
     if(minutes<100u*60u)
         lv_label_set_text_fmt(panel_clock,"%02u:%02u",(unsigned)(minutes/60),(unsigned)(minutes%60));
     else {
