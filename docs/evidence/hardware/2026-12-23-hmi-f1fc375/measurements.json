@@ -1,0 +1,42 @@
+{
+  "status": "PASS",
+  "source_commit": "f1fc375889cb67879a9e870cfc3551a625f184c9",
+  "app_sha256": "37eb22b25e706b4987915a1b0e2381291609784c205c60c69fc5368e16ab6c92",
+  "full_flash_digest_verified": true,
+  "factory_readback_bytes": 2097152,
+  "verified_boots": [
+    {
+      "health": {
+        "samples": 16,
+        "uptime_ms": 81356,
+        "wifi_connected": true,
+        "maximum_touch_age_ms": 17,
+        "minimum_owner_stack": 11156,
+        "minimum_internal_free": 103411,
+        "minimum_psram_free": 6023024,
+        "watchdog_boot": false
+      },
+      "heartbeat_events": [
+        "up"
+      ],
+      "uart_seconds": 90.057
+    },
+    {
+      "health": {
+        "samples": 17,
+        "uptime_ms": 86402,
+        "wifi_connected": true,
+        "maximum_touch_age_ms": 19,
+        "minimum_owner_stack": 11156,
+        "minimum_internal_free": 103419,
+        "minimum_psram_free": 6023076,
+        "watchdog_boot": false
+      },
+      "heartbeat_events": [
+        "up"
+      ],
+      "uart_seconds": 90.067
+    }
+  ],
+  "elapsed_seconds": 660.38
+}
