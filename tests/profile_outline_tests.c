@@ -1,4 +1,5 @@
 #include "profile_outline.h"
+#include "part_catalog.h"
 
 #include <assert.h>
 
@@ -27,5 +28,27 @@ int main(void) {
 
     assert(!profile_thread_outline(&outline,PROFILE_THREAD_60,0) && !outline.count);
     assert(!profile_thread_outline(&outline,PROFILE_THREAD_60,UINT32_MAX) && !outline.count);
+    part_dimensions dimensions;
+    assert(part_catalog_count(PART_SPHERE)==8);
+    assert(part_catalog_preview(PART_CONE,2,20000,40000,&dimensions,&outline));
+    assert(dimensions.inside_um==20000 && dimensions.outside_um==22000 && dimensions.length_um==40000);
+    assert(outline.count==5 && outline.points[1].z_um==40000 && outline.points[1].radial_um==11000);
+    assert(outline.points[4].z_um==outline.points[0].z_um);
+    assert(part_catalog_preview(PART_SPHERE,3,0,0,&dimensions,&outline));
+    assert(dimensions.outside_um==12500 && outline.count==33);
+    assert(outline.points[0].z_um==6250 && outline.points[8].radial_um==6250);
+    assert(outline.points[16].z_um==-6250 && outline.points[24].radial_um==-6250);
+    assert(outline.points[32].z_um==6250 && outline.points[32].radial_um==0);
+    assert(part_catalog_preview(PART_BEARING,3,0,0,&dimensions,&outline));
+    assert(dimensions.inside_um==15000 && dimensions.outside_um==35000 && dimensions.length_um==11000);
+    assert(outline.count==10 && outline.points[5].starts_contour);
+    assert(outline.points[2].z_um==11000 && outline.points[2].radial_um==17500);
+    assert(part_catalog_preview(PART_WASHER,4,0,0,&dimensions,&outline));
+    assert(dimensions.inside_um==10500 && dimensions.outside_um==20000 && dimensions.length_um==2000);
+    assert(part_catalog_end_view(PART_WASHER,4,&outline) && outline.count==66);
+    assert(outline.points[0].z_um==10000 && outline.points[33].z_um==5250 && outline.points[33].starts_contour);
+    assert(!part_catalog_end_view(PART_CONE,0,&outline) && !outline.count);
+    assert(!part_catalog_preview(PART_CONE,0,UINT32_MAX,20000,&dimensions,&outline) && !outline.count);
+    assert(!part_catalog_preview(PART_GROUPS,0,0,0,&dimensions,&outline) && !outline.count);
     return 0;
 }
