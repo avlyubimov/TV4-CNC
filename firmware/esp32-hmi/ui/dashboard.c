@@ -6,6 +6,7 @@
 #include "firmware_view.h"
 #include "program_storage.h"
 #include "panel_time.h"
+#include "profile_preview.h"
 #include <string.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -34,7 +35,9 @@ static lv_obj_t *threads_designation, *threads_pitch, *threads_travel, *threads_
 static lv_obj_t *threads_variants[THREAD_VARIANTS], *threads_turn_buttons[THREAD_TURN_OPTIONS];
 static const unsigned threads_turns[] = {1, 5, 10};
 static unsigned threads_group, threads_page, threads_size, threads_variant, threads_turn_index;
-static bool threads_dirty;
+static bool threads_dirty,threads_show_profile;
+static lv_obj_t *threads_profile_button,*threads_calculator,*threads_profile_graph,*threads_profile_caption;
+static profile_outline thread_outline;
 enum { PROGRAM_FILES_BACK = PROGRAM_LIST_CAPACITY + 1, PROGRAM_FILES_NEXT,
        PROGRAM_TEXT_FIRST, PROGRAM_TEXT_BACK, PROGRAM_TEXT_NEXT, PROGRAM_TOGGLE_PLOT, PROGRAM_PARENT };
 enum { PROGRAM_HISTORY = 16 };
@@ -315,6 +318,12 @@ static void threads_turn_event(lv_event_t *event) {
     threads_dirty=true;
 }
 
+static void threads_profile_event(lv_event_t *event) {
+    (void)event;
+    threads_show_profile=!threads_show_profile;
+    threads_dirty=true;
+}
+
 static void refresh_thread_detail(void) {
     const thread_row *row=&thread_groups[threads_group].rows[threads_size];
     unsigned value=row->variants[threads_variant];
@@ -344,6 +353,19 @@ static void refresh_thread_detail(void) {
     }
     for(unsigned i=0;i<THREAD_TURN_OPTIONS;i++)
         lv_obj_set_state(threads_turn_buttons[i],LV_STATE_CHECKED,i==threads_turn_index);
+
+    lv_obj_update_flag(threads_calculator,LV_OBJ_FLAG_HIDDEN,threads_show_profile);
+    lv_obj_update_flag(threads_profile_graph,LV_OBJ_FLAG_HIDDEN,!threads_show_profile);
+    lv_obj_update_flag(threads_profile_caption,LV_OBJ_FLAG_HIDDEN,!threads_show_profile);
+    lv_label_set_text_static(lv_obj_get_child(threads_profile_button,0),
+                             tr(NULL,threads_show_profile?S_THREADS_BACK_TO_TRAVEL:S_THREADS_PROFILE));
+    if(threads_show_profile) {
+        static const string_id captions[]={S_THREADS_SECTION_M,S_THREADS_SECTION_UN,S_THREADS_SECTION_G};
+        profile_thread_form form=threads_group==THREAD_PIPE?PROFILE_THREAD_WHITWORTH:PROFILE_THREAD_60;
+        profile_thread_outline(&thread_outline,form,pitch);
+        lv_label_set_text_static(threads_profile_caption,tr(NULL,captions[threads_group]));
+        lv_obj_invalidate(threads_profile_graph);
+    }
 }
 
 static void refresh_threads(void) {
@@ -386,7 +408,8 @@ static void create_threads(lv_obj_t *root) {
     lv_obj_t *back=button(threads_panel,S_THREADS_BACK,-1,510,7,178,44,false);
     lv_obj_add_flag(back,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(back,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_TOOLS);
-    muted(label(threads_panel,tr(NULL,S_THREADS_NOTE),16,39,480));
+    threads_profile_button=thread_choice(threads_panel,S_THREADS_PROFILE,347,7,152,threads_profile_event,0);
+    muted(label(threads_panel,tr(NULL,S_THREADS_NOTE),16,39,324));
     for(unsigned i=0;i<THREAD_GROUPS;i++)
         threads_tabs[i]=thread_choice(threads_panel,thread_groups[i].tab,16+226*(int)i,60,220,threads_group_event,i);
     for(unsigned i=0;i<THREADS_PER_PAGE;i++)
@@ -409,15 +432,26 @@ static void create_threads(lv_obj_t *root) {
         threads_variants[i]=thread_choice(detail,S_EMPTY,16+112*(int)i,69,105,threads_variant_event,i);
 
     line(detail,16,122,439,1);
-    muted(label(detail,tr(NULL,S_THREADS_REVOLUTIONS),16,134,250));
-    muted(label(detail,tr(NULL,S_THREADS_TRAVEL),309,134,145));
+    threads_calculator=lv_obj_create(detail);
+    lv_obj_remove_style_all(threads_calculator);
+    lv_obj_remove_flag(threads_calculator,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(threads_calculator,0,127);
+    lv_obj_set_size(threads_calculator,471,106);
+    muted(label(threads_calculator,tr(NULL,S_THREADS_REVOLUTIONS),16,7,250));
+    muted(label(threads_calculator,tr(NULL,S_THREADS_TRAVEL),309,7,145));
     for(unsigned i=0;i<THREAD_TURN_OPTIONS;i++) {
-        threads_turn_buttons[i]=thread_choice(detail,S_EMPTY,16+76*(int)i,155,70,threads_turn_event,i);
+        threads_turn_buttons[i]=thread_choice(threads_calculator,S_EMPTY,16+76*(int)i,28,70,threads_turn_event,i);
         lv_label_set_text_fmt(lv_obj_get_child(threads_turn_buttons[i],0),"%u",threads_turns[i]);
     }
-    threads_travel=label(detail,"",309,155,144);
+    threads_travel=label(threads_calculator,"",309,28,144);
     lv_obj_set_style_text_font(threads_travel,&tv4_ru_20,0);
-    muted(label(detail,tr(NULL,S_THREADS_SINGLE_START),16,207,439));
+    muted(label(threads_calculator,tr(NULL,S_THREADS_SINGLE_START),16,80,439));
+    threads_profile_graph=panel(detail,16,127,439,76,0x07131e);
+    profile_preview_attach(threads_profile_graph,&thread_outline);
+    threads_profile_caption=label(detail,"",16,207,439);
+    muted(threads_profile_caption);
+    lv_obj_add_flag(threads_profile_graph,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(threads_profile_caption,LV_OBJ_FLAG_HIDDEN);
     threads_dirty=true;
 }
 
@@ -1146,6 +1180,7 @@ void dashboard_create(dashboard_source source) {
     device_panel=source==DASHBOARD_DEVICE;
     threads_panel=NULL;threads_group=threads_page=0;threads_dirty=false;
     threads_size=threads_variant=threads_turn_index=0;
+    threads_show_profile=false;
     settings_panel=NULL;firmware_view=(firmware_view_t){0};firmware_info_reset(&firmware_info);
     program_panel=NULL;program_intent=-1;program_busy=program_available=false;program_count=0;
     program_directory[0]=program_name[0]='\0';program_first=(program_cursor){0};program_history_count=0;program_text_next=false;
