@@ -544,7 +544,7 @@ static void refresh_parts(void) {
     lv_obj_set_state(parts_previous,LV_STATE_DISABLED,parts_page==0);
     lv_obj_set_state(parts_next,LV_STATE_DISABLED,parts_page+1==pages);
     lv_label_set_text_static(parts_header,part_catalog_designation(parts_group,parts_index));
-    lv_label_set_text_static(parts_source,tr(NULL,sources[parts_group]));
+    if(parts_group!=PART_GROOVE)lv_label_set_text_static(parts_source,tr(NULL,sources[parts_group]));
 
     bool morse=parts_group==PART_MORSE;
     bool cone=parts_group==PART_CONE || morse;
@@ -564,6 +564,20 @@ static void refresh_parts(void) {
         lv_label_set_text_fmt(lv_obj_get_child(parts_lengths[i],0),"%u",lengths[i]);
         lv_obj_set_state(parts_lengths[i],LV_STATE_CHECKED,i==length_index);
         lv_obj_set_state(parts_diameters[i],LV_STATE_CHECKED,i==parts_diameter);
+    }
+
+    if(parts_group==PART_GROOVE) {
+        part_groove_dimensions geometry;
+        if(!part_catalog_groove(parts_index,&geometry,&parts_outline))return;
+        char nominal[20],low[20],high[20],width[20];
+        format_mm((int32_t)geometry.base_um,nominal,sizeof(nominal));
+        format_mm((int32_t)geometry.groove_min_um,low,sizeof(low));
+        format_mm((int32_t)geometry.groove_max_um,high,sizeof(high));
+        format_mm((int32_t)geometry.width_min_um,width,sizeof(width));
+        lv_label_set_text_static(parts_source,tr(NULL,geometry.bore?S_PART_BORE_GROOVE:S_PART_SHAFT_GROOVE));
+        lv_label_set_text_fmt(parts_dimensions,tr(NULL,S_PART_GROOVE_DIMS),nominal,low,high,width);
+        lv_obj_invalidate(parts_shape);
+        return;
     }
 
     part_dimensions dimensions;
@@ -591,9 +605,10 @@ static void create_parts(lv_obj_t *root) {
     lv_obj_t *back=button(parts_panel,S_THREADS_BACK,-1,510,7,178,44,false);
     lv_obj_add_flag(back,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(back,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_TOOLS);
-    const string_id tabs[]={S_PART_CONES,S_PART_SPHERES,S_PART_BEARINGS,S_PART_WASHERS,S_PART_MORSE};
+    const string_id tabs[]={S_PART_CONES,S_PART_SPHERES,S_PART_BEARINGS,S_PART_WASHERS,S_PART_MORSE,S_PART_GROOVES};
+    const int gap=4, tab_width=(672-(PART_GROUPS-1)*gap)/PART_GROUPS;
     for(unsigned i=0;i<PART_GROUPS;i++)
-        parts_tabs[i]=catalog_button(parts_panel,tabs[i],16+135*(int)i,60,131,parts_group_event,i);
+        parts_tabs[i]=catalog_button(parts_panel,tabs[i],16+(tab_width+gap)*(int)i,60,tab_width,parts_group_event,i);
     for(unsigned i=0;i<PARTS_PER_PAGE;i++)
         parts_buttons[i]=catalog_button(parts_panel,S_EMPTY,16,110+47*(int)i,191,parts_select_event,i);
     parts_previous=catalog_button(parts_panel,S_PREVIOUS,16,299,68,parts_page_event,0);

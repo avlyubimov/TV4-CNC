@@ -373,6 +373,16 @@ static void part_catalog_preview_ui(lv_obj_t *root) {
     press_text(root,"30");
     assert(has_label(root,"d 16,281 · D 17,780 · L 30,000 мм"));
     save_frame("catalog-morse");
+    press(root,S_PART_GROOVES);
+    press_text(root,"DSH-20");
+    assert(has_label(root,tr(NULL,S_PART_SHAFT_GROOVE)));
+    assert(has_label(root,"d 20,000 · Dg от 18,870 до 19,000 · m от 1,300 мм"));
+    save_frame("catalog-shaft-groove");
+    press(root,S_NEXT);
+    press_text(root,"DHO-20");
+    assert(has_label(root,tr(NULL,S_PART_BORE_GROOVE)));
+    assert(has_label(root,"d 20,000 · Dg от 21,000 до 21,130 · m от 1,100 мм"));
+    save_frame("catalog-bore-groove");
     press(root,S_HOME);
     assert(lv_obj_get_child_count(root)==children);
     model_t after=dashboard_snapshot();
