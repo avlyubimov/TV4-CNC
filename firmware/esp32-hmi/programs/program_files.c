@@ -146,7 +146,7 @@ static bool same_stamp(program_file_stamp a, program_file_stamp b) {
     return a.size == b.size && a.modified == b.modified;
 }
 
-static program_status preview_file(const char *root, const program_request *request, program_result *result)
+static program_status read_program(const char *root, const program_request *request, program_result *result)
 {
     const char *name = request->name;
     if (!file_name_valid(name))
@@ -158,20 +158,32 @@ static program_status preview_file(const char *root, const program_request *requ
 
     program_file_stamp stamp;
     if (!file_stamp(path, &stamp)) return PROGRAM_FILE_CHANGED;
+    bool plot = request->kind == PROGRAM_PLOT;
     program_cursor cursor = request->cursor;
-    if (cursor.line) {
+    if (cursor.line || plot) {
         if (!same_stamp(stamp, request->stamp) || cursor.offset > stamp.size ||
             cursor.line > cursor.offset + 1) return PROGRAM_FILE_CHANGED;
     } else cursor = (program_cursor){.line = 1};
-    result->preview.stamp = stamp;
+    program_file_stamp original = stamp;
+    if (plot && stamp.size > GCODE_PLOT_BYTES) {
+        result->plot.status = GCODE_PLOT_LIMIT;
+        return PROGRAM_OK;
+    }
     FILE *file = fopen(path, "rb");
     if (!file)
         return PROGRAM_READ_ERROR;
 
-    strcpy(result->preview.name, name);
-    program_status status = read_preview(file, cursor, result);
+    program_status status = PROGRAM_OK;
+    if (plot) {
+        gcode_plot_read(file, &result->plot);
+        if (result->plot.status == GCODE_PLOT_IO) status = PROGRAM_READ_ERROR;
+    } else {
+        result->preview.stamp = original;
+        strcpy(result->preview.name, name);
+        status = read_preview(file, cursor, result);
+    }
     if (fclose(file) != 0) return PROGRAM_READ_ERROR;
-    if (status == PROGRAM_OK && (!file_stamp(path, &stamp) || !same_stamp(stamp, result->preview.stamp)))
+    if (status == PROGRAM_OK && (!file_stamp(path, &stamp) || !same_stamp(stamp, original)))
         return PROGRAM_FILE_CHANGED;
     return status;
 }
@@ -180,5 +192,5 @@ void program_read_files(const char *root, const program_request *request, progra
 {
     *result = (program_result){.kind = request->kind};
     result->status = request->kind == PROGRAM_LIST ? list_files(root, request, result) :
-                     preview_file(root, request, result);
+                     read_program(root, request, result);
 }

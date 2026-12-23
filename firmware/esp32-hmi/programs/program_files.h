@@ -2,10 +2,11 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "gcode_plot.h"
 
 enum { PROGRAM_LIST_CAPACITY = 4, PROGRAM_NAME_SIZE = 64, PROGRAM_ROWS = 10, PROGRAM_COLUMNS = 23 };
 typedef enum {
-    PROGRAM_LIST, PROGRAM_PREVIEW,
+    PROGRAM_LIST, PROGRAM_PREVIEW, PROGRAM_PLOT,
 } program_request_kind;
 typedef struct {
     uint32_t offset;
@@ -46,8 +47,9 @@ typedef struct {
             uint32_t line[PROGRAM_ROWS];
             char rows[PROGRAM_ROWS][PROGRAM_COLUMNS];
         } preview;
+        gcode_plot plot;
     };
 } program_result;
 
-/* Read only the root of a mounted volume. No file writes or command decoding. */
+/* Read only the root of a mounted volume. Results are for display. */
 void program_read_files(const char *root, const program_request *request, program_result *result);

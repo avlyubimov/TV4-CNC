@@ -1,0 +1,73 @@
+#include "gcode_plot.h"
+#include <assert.h>
+#include <string.h>
+
+static gcode_plot read_text(const char *text) {
+    FILE *file = tmpfile();
+    assert(file && fputs(text, file) >= 0);
+    rewind(file);
+    gcode_plot plot;
+    gcode_plot_read(file, &plot);
+    assert(fclose(file) == 0);
+    return plot;
+}
+
+int main(void) {
+    gcode_plot plot = read_text("%\r\nN10 G18 G21 G90 G0 X10 Z2\r\n"
+                               "n20 g1z-12.5 F0.4 (Cut)\rX8\n"
+                               "G91 G0 X.8 Z1.04\nM5 M30\nG2 X99\n%\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 4);
+    assert(plot.points[0].x_um == 10000 && plot.points[0].z_um == 2000);
+    assert(!plot.points[1].rapid && plot.points[1].z_um == -12500 && plot.points[1].x_um == 10000);
+    assert(!plot.points[2].rapid && plot.points[2].x_um == 8000 && plot.points[2].z_um == -12500);
+    assert(plot.points[3].rapid && plot.points[3].x_um == 8800 && plot.points[3].z_um == -11460);
+
+    plot = read_text("G0 X1 G20\nZ.5\nG21 G1 X25.3994 F1\nG91 Z.001\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 3);
+    assert(plot.points[0].x_um == 25400 && plot.points[0].z_um == 12700);
+    assert(plot.points[1].x_um == 25399 && plot.points[2].z_um == 12701);
+
+    plot = read_text("G0 X0 Z0\nG1 Z1\nG2 Z2 R1\n");
+    assert(plot.status == GCODE_PLOT_UNSUPPORTED && plot.line == 3 && plot.count == 0);
+    plot = read_text("G90 G91 G0 X0 Z0\n");
+    assert(plot.status == GCODE_PLOT_INVALID && plot.line == 1 && plot.count == 0);
+    plot = read_text("G91 G1 X.4 Z1\n");
+    assert(plot.status == GCODE_PLOT_UNSUPPORTED && plot.count == 0);
+    plot = read_text("G0 X0 Z0\nG80\nZ1\n");
+    assert(plot.status == GCODE_PLOT_UNSUPPORTED && plot.line == 3);
+    plot = read_text("G0 X0 Z0\nG1 X1 Y2\n");
+    assert(plot.status == GCODE_PLOT_UNSUPPORTED && plot.line == 2);
+    plot = read_text("G0 X0 Z0\nG1 Z1\nM98 P1\n");
+    assert(plot.status == GCODE_PLOT_UNSUPPORTED && plot.line == 3);
+    plot = read_text("G0 X1 Z1 ; only starting point\n");
+    assert(plot.status == GCODE_PLOT_EMPTY && plot.count == 0);
+    plot = read_text("G0 X1 X2 Z1\n");
+    assert(plot.status == GCODE_PLOT_INVALID && plot.count == 0);
+    plot = read_text("G0 X0 Z0\nG1 X.0012345\n");
+    assert(plot.status == GCODE_PLOT_INVALID && plot.line == 2);
+    plot = read_text("G20 G0 X1000000 Z0\n");
+    assert(plot.status == GCODE_PLOT_LIMIT && plot.count == 0);
+    plot = read_text("G0 X0 Z0\n(unterminated");
+    assert(plot.status == GCODE_PLOT_INVALID && plot.line == 2);
+    plot = read_text("%\nG0 X0 Z0\nG1 X12.375\n%\nG2 X10\n");
+    assert(plot.status == GCODE_PLOT_OK && plot.count == 2);
+
+    FILE *file = tmpfile();
+    assert(file);
+    fputs("G0 X0 Z0\nG91 G1\n", file);
+    for (unsigned i = 0; i < GCODE_PLOT_POINTS; i++) fputs("Z1\n", file);
+    rewind(file);
+    gcode_plot_read(file, &plot);
+    assert(plot.status == GCODE_PLOT_LIMIT && plot.line == GCODE_PLOT_POINTS+2 && plot.count == 0);
+    assert(fclose(file) == 0);
+
+    file = tmpfile();
+    assert(file);
+    for (unsigned i = 0; i < GCODE_PLOT_BYTES; i++) fputs("\n", file);
+    fputs("G0 X0 Z0\nG1 Z2\n", file);
+    rewind(file);
+    gcode_plot_read(file, &plot);
+    assert(plot.status == GCODE_PLOT_LIMIT && plot.line == GCODE_PLOT_BYTES+1 && plot.count == 0);
+    assert(fclose(file) == 0);
+    return 0;
+}
