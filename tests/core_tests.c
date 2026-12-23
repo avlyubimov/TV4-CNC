@@ -1,9 +1,39 @@
 #include "model.h"
 #include "strings.h"
+#include "tool_record.h"
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
+static void tool_record_test(void) {
+    tools_t expected, loaded;
+    tools_init(&expected);
+    tool_geometry_t geometry={.x_um=-1000000,.z_um=1000000,.radius_um=5000};
+    assert(tools_save(&expected,2,&geometry));
+    assert(tools_activate(&expected,2));
+    uint8_t bytes[TOOL_RECORD_SIZE];
+    assert(tool_record_write(&expected,bytes));
+    const uint8_t header[]={1,0,0,0,2,0,0,0};
+    assert(!memcmp(bytes,header,sizeof(header)));
+    assert(tool_record_read(bytes,sizeof(bytes),&loaded));
+    assert(loaded.active==2 && loaded.revision==0);
+    for(unsigned i=0;i<TOOL_COUNT;i++) {
+        assert(loaded.geometry[i].x_um==expected.geometry[i].x_um);
+        assert(loaded.geometry[i].z_um==expected.geometry[i].z_um);
+        assert(loaded.geometry[i].radius_um==expected.geometry[i].radius_um);
+    }
+    assert(!tool_record_read(bytes,sizeof(bytes)-1,&loaded));
+    bytes[0]=2;
+    assert(!tool_record_read(bytes,sizeof(bytes),&loaded));
+    bytes[0]=1;bytes[4]=TOOL_COUNT;
+    assert(!tool_record_read(bytes,sizeof(bytes),&loaded));
+    bytes[4]=2;bytes[8+12*2+2]=0x7f;
+    assert(!tool_record_read(bytes,sizeof(bytes),&loaded));
+    assert(loaded.active==2 && loaded.geometry[2].x_um==-1000000);
+    expected.geometry[0].radius_um=-1;
+    assert(!tool_record_write(&expected,bytes));
+}
 int main(void) {
+ tool_record_test();
  model_t m; model_init(&m);
  assert(m.mode==SIMULATION && !m.connected && !m.rpm && !m.feed);
  model_event(&m,EV_STEP); assert(m.x_um==12600);

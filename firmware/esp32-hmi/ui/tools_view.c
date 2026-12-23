@@ -1,5 +1,6 @@
 #include "tools_view.h"
 #include "strings.h"
+#include "tool_storage.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -15,6 +16,12 @@ static tool_geometry_t draft,baseline;
 static uint32_t revision;
 static char input[16];
 static string_id message;
+typedef enum {
+    STORAGE_RAM, STORAGE_LOADING, STORAGE_READY, STORAGE_WRITING,
+    STORAGE_SAVED, STORAGE_ERROR, STORAGE_UNAVAILABLE,
+} storage_state;
+static storage_state storage;
+static lv_obj_t *storage_label,*save_button,*activate_button;
 static lv_obj_t *root,*content,*popup,*rows[TOOL_COUNT],*values[3],*heading,*active,*feedback,*input_label,*input_feedback,*input_title;
 static const string_id short_names[]={S_TOOL_SHORT_1,S_TOOL_SHORT_2,S_TOOL_SHORT_3,S_TOOL_SHORT_4};
 static const string_id field_names[]={S_TOOL_X,S_TOOL_Z,S_TOOL_R};
@@ -52,7 +59,26 @@ static bool dirty(const model_t *m) { (void)m;return !same(draft,baseline); }
 static void format_mm(char *buffer,size_t size,int32_t um) {
     long v=um;snprintf(buffer,size,"%s%ld,%03ld",v<0?"-":"",(v<0?-v:v)/1000,(v<0?-v:v)%1000);
 }
+static bool storage_busy(void) {
+    return storage==STORAGE_LOADING || storage==STORAGE_WRITING;
+}
+static void store_tools(const tools_t *tools) {
+    if(storage==STORAGE_READY || storage==STORAGE_SAVED || storage==STORAGE_ERROR)
+        storage=tool_storage_submit(tools)?STORAGE_WRITING:STORAGE_ERROR;
+}
+static void paint_storage(void) {
+    static const string_id captions[]={
+        [STORAGE_RAM]=S_TOOL_RAM,[STORAGE_LOADING]=S_TOOL_LOADING,
+        [STORAGE_READY]=S_TOOL_STORAGE_READY,[STORAGE_WRITING]=S_TOOL_STORAGE_WRITING,
+        [STORAGE_SAVED]=S_TOOL_STORAGE_SAVED,[STORAGE_ERROR]=S_TOOL_STORAGE_FAILED,
+        [STORAGE_UNAVAILABLE]=S_TOOL_STORAGE_INVALID,
+    };
+    lv_label_set_text_static(storage_label,tr(NULL,captions[storage]));
+    lv_obj_set_state(save_button,LV_STATE_DISABLED,storage_busy());
+    lv_obj_set_state(activate_button,LV_STATE_DISABLED,storage_busy());
+}
 static void paint(const model_t *m) {
+    paint_storage();
     for(unsigned i=0;i<TOOL_COUNT;i++) {
         lv_obj_set_style_bg_color(rows[i],lv_color_hex(i==selected?0x008ce8:0x354451),0);
         lv_obj_set_style_border_color(rows[i],lv_color_hex(i==selected?0x40d9ff:0x657d91),0);
@@ -71,6 +97,9 @@ static void paint(const model_t *m) {
     } else { lv_obj_remove_flag(content,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(popup,LV_OBJ_FLAG_HIDDEN); }
 }
 static bool execute(model_t *m,unsigned action) {
+    if(storage==STORAGE_LOADING ||
+       (storage==STORAGE_WRITING && (action==A_SAVE || action==A_ACTIVATE)))
+        return false;
     if(action>=A_ROW && action<A_ROW+TOOL_COUNT) {
         if(dirty(m))message=S_TOOL_UNSAVED;
         else { selected=action-A_ROW;draft=baseline=m->tools.geometry[selected];message=S_TOOL_SELECT_HINT; }
@@ -85,12 +114,18 @@ static bool execute(model_t *m,unsigned action) {
         modal=true;replace_input=true;lv_label_set_text(input_feedback,"");
     } else if(action==A_SAVE) {
         if(!same(baseline,m->tools.geometry[selected]))message=S_TOOL_CONFLICT;
-        else if(model_save_tool(m,selected,&draft)) { baseline=draft;revision=m->tools.revision;message=S_TOOL_SAVED; }
+        else if(model_save_tool(m,selected,&draft)) {
+            baseline=draft;revision=m->tools.revision;message=S_TOOL_SAVED;
+            store_tools(&m->tools);
+        }
         else message=S_TOOL_LOCKED;
     } else if(action==A_CANCEL) { draft=baseline=m->tools.geometry[selected];message=S_TOOL_STORED;
     } else if(action==A_ACTIVATE) {
         if(dirty(m))message=S_TOOL_UNSAVED;
-        else if(model_activate_tool(m,selected)) { revision=m->tools.revision;message=S_TOOL_ACTIVATED; }
+        else if(model_activate_tool(m,selected)) {
+            revision=m->tools.revision;message=S_TOOL_ACTIVATED;
+            store_tools(&m->tools);
+        }
         else message=S_TOOL_LOCKED;
     } else if(modal) {
         size_t n=strlen(input);
@@ -121,15 +156,16 @@ lv_obj_t *tools_view_create(lv_obj_t *parent) {
     root=box(parent,89,56,705,347);lv_obj_set_style_text_font(root,&tv4_ru_12,0);
     content=lv_obj_create(root);lv_obj_remove_style_all(content);lv_obj_set_size(content,705,347);lv_obj_remove_flag(content,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_t *title=text(content,tr(0,S_TOOLS),14,10,674);lv_obj_set_style_text_font(title,&tv4_ru_20,0);
-    text(content,tr(0,S_TOOL_RAM),14,40,300);text(content,tr(0,S_TOOL_NOTE),330,40,360);
+    storage=STORAGE_RAM;
+    storage_label=text(content,"",14,40,300);text(content,tr(0,S_TOOL_NOTE),330,40,360);
     for(unsigned i=0;i<TOOL_COUNT;i++) {
         char caption[80];snprintf(caption,sizeof(caption),tr(0,S_FMT_TOOL_ROW),i+1,tr(0,short_names[i]));
         rows[i]=control(content,caption,A_ROW+i,14,70+i*54,186,44);
     }
-    active=text(content,"",14,292,186);text(content,tr(0,S_TOOL_STORED),14,316,186);
+    active=text(content,"",14,292,186);
     lv_obj_t *editor=box(content,214,68,477,210);
     heading=text(editor,"",14,12,280);lv_obj_set_style_text_font(heading,&tv4_ru_20,0);
-    control(editor,tr(0,S_ACTIVATE),A_ACTIVATE,304,8,159,36);
+    activate_button=control(editor,tr(0,S_ACTIVATE),A_ACTIVATE,304,8,159,36);
     for(unsigned i=0;i<3;i++) {
         text(editor,tr(0,field_names[i]),14,64+i*52,132);
         values[i]=control(editor,"",A_FIELD+i,156,52+i*52,128,40);
@@ -137,7 +173,9 @@ lv_obj_t *tools_view_create(lv_obj_t *parent) {
         control(editor,tr(0,i==2?S_TOOL_DEC_R:S_TOOL_DEC_XZ),A_MINUS+i,300,52+i*52,64,40);
         control(editor,tr(0,i==2?S_TOOL_INC_R:S_TOOL_INC_XZ),A_PLUS+i,380,52+i*52,64,40);
     }
-    control(content,tr(0,S_SAVE),A_SAVE,228,286,145,36);
+    save_button=control(content,tr(0,S_SAVE),A_SAVE,228,286,145,36);
+    lv_obj_set_style_opa(save_button,LV_OPA_50,LV_STATE_DISABLED);
+    lv_obj_set_style_opa(activate_button,LV_OPA_50,LV_STATE_DISABLED);
     control(content,tr(0,S_CANCEL),A_CANCEL,385,286,145,36);
     feedback=text(content,"",228,328,460);
     popup=box(root,137,14,430,319);
@@ -154,9 +192,39 @@ lv_obj_t *tools_view_create(lv_obj_t *parent) {
     input_feedback=text(popup,"",16,294,398);
     lv_obj_add_flag(popup,LV_OBJ_FLAG_HIDDEN);return root;
 }
+void tools_view_storage_start(void) {
+    if(tool_storage_start()) storage=STORAGE_LOADING;
+#ifdef ESP_PLATFORM
+    else storage=STORAGE_UNAVAILABLE;
+#endif
+    paint_storage();
+}
+
+static bool poll_storage(model_t *m) {
+    tool_store_result result;
+    if(!tool_storage_poll(&result))return false;
+    switch(result.status) {
+    case TOOL_STORE_LOADED:
+        result.tools.revision=m->tools.revision+1;
+        m->tools=result.tools;
+        m->tool=(uint16_t)(m->tools.active+1);
+        selected=m->tools.active;
+        draft=baseline=m->tools.geometry[selected];
+        revision=m->tools.revision;
+        storage=STORAGE_READY;
+        break;
+    case TOOL_STORE_EMPTY: storage=STORAGE_READY; break;
+    case TOOL_STORE_INVALID: storage=STORAGE_UNAVAILABLE; break;
+    case TOOL_STORE_SAVED: storage=STORAGE_SAVED; break;
+    case TOOL_STORE_WRITE_FAILED: storage=STORAGE_ERROR; break;
+    }
+    return true;
+}
+
 void tools_view_update(model_t *m) {
     bool changed=false;
     if(!initialized) { selected=m->tools.active;draft=baseline=m->tools.geometry[selected];revision=m->tools.revision;initialized=true;changed=true; }
+    changed|=poll_storage(m);
     if(dropped) { m->rejected+=dropped;dropped=0;model_event(m,EV_QUEUE_FAULT); }
     while(used) { unsigned action=intents[read_index];read_index=(read_index+1)%8;used--;changed|=execute(m,action); }
     if(revision!=m->tools.revision) { revision=m->tools.revision;if(!dirty(m))draft=baseline=m->tools.geometry[selected];changed=true; }
