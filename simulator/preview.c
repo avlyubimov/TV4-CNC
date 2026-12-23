@@ -305,7 +305,7 @@ static void program_view_preview(lv_obj_t *root) {
     snprintf(program,sizeof(program),"%s/PASS_01.NGC",directory);
     snprintf(other,sizeof(other),"%s/settings.txt",directory);
     snprintf(bad,sizeof(bad),"%s/BINARY.NC",directory);
-    snprintf(folder,sizeof(folder),"%s/FOLDER.NC",directory);
+    snprintf(folder,sizeof(folder),"%s/.HIDDEN",directory);
     snprintf(alias,sizeof(alias),"%s/LINK.TAP",directory);
     snprintf(wrapped,sizeof(wrapped),"%s/WRAP.TAP",directory);
     snprintf(profile,sizeof(profile),"%s/PART.NC",directory);
@@ -339,7 +339,7 @@ static void program_view_preview(lv_obj_t *root) {
     assert(has_label(root,tr(NULL,S_PROGRAM_BUSY)));
     dashboard_update();check_dashboard_layout(root);
     assert(find_button(root,"PASS_01.NGC") && find_button(root,"BINARY.NC"));
-    assert(!find_button(root,"settings.txt") && !find_button(root,"FOLDER.NC") && !find_button(root,"LINK.TAP"));
+    assert(!find_button(root,"settings.txt") && !find_button(root,"/ .HIDDEN") && !find_button(root,"LINK.TAP"));
     press_text(root,"PART.NC");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"G0 X32 Z2"));
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
@@ -420,6 +420,53 @@ static void program_view_preview(lv_obj_t *root) {
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_FILES_NEXT)),LV_STATE_DISABLED));
     press(root,S_PROGRAM_FILES_BACK);dashboard_update();check_dashboard_layout(root);
     assert(find_button(root,"FILE_0.NC") && find_button(root,"FILE_3.NC"));
+    char jobs[96],axle[128],part[160],folder_alias[128];
+    snprintf(jobs,sizeof(jobs),"%s/JOBS",directory);
+    snprintf(axle,sizeof(axle),"%s/AXLE",jobs);
+    snprintf(part,sizeof(part),"%s/PROFILE.GCODE",axle);
+    snprintf(folder_alias,sizeof(folder_alias),"%s/SHORTCUT",jobs);
+    assert(mkdir(jobs,0700)==0 && mkdir(axle,0700)==0 && symlink(axle,folder_alias)==0);
+    file=fopen(part,"wb");assert(file);
+    assert(fputs("G0 X32 Z2\nG1 Z-40\nM30\n",file)>=0 && fclose(file)==0);
+    const char *invalid_paths[]={"../JOBS","/JOBS","JOBS//AXLE","JOBS/./AXLE","JOBS/",
+                                 "JOBS/AXLE/../../JOBS", "JOBS/SHORTCUT"};
+    rejected=(program_request){.kind=PROGRAM_LIST};
+    for(unsigned i=0;i<sizeof(invalid_paths)/sizeof(*invalid_paths);i++) {
+        strcpy(rejected.directory,invalid_paths[i]);
+        program_read_files(directory,&rejected,&report);
+        assert(report.status==PROGRAM_FILE_CHANGED);
+    }
+    program_request page={.kind=PROGRAM_LIST,.name="JOBS",.anchor_directory=true};
+    program_read_files(directory,&page,&report);
+    assert(report.status==PROGRAM_OK && report.list.previous && report.list.next &&
+           !report.list.items[0].directory && !strcmp(report.list.items[0].name,"FILE_0.NC"));
+
+    press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_CARD_ROOT)));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_PARENT)),LV_STATE_DISABLED));
+    assert(find_button(root,"/ JOBS") && find_button(root,"FILE_2.NC") && !find_button(root,"FILE_3.NC"));
+    press(root,S_PROGRAM_FILES_NEXT);dashboard_update();
+    assert(find_button(root,"FILE_3.NC") && find_button(root,"FILE_4.NC") && !find_button(root,"/ JOBS"));
+    press(root,S_PROGRAM_FILES_BACK);dashboard_update();
+    assert(find_button(root,"/ JOBS") && find_button(root,"FILE_2.NC"));
+
+    press_text(root,"/ JOBS");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"/JOBS") && find_button(root,"/ AXLE") && !find_button(root,"/ SHORTCUT"));
+    press_text(root,"/ AXLE");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"/JOBS/AXLE") && find_button(root,"PROFILE.GCODE"));
+    press_text(root,"PROFILE.GCODE");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"G1 Z-40"));
+    save_frame("program-folders");
+    press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Координаты программы X/Z · отрезков: 1") && plot_pixels()>100);
+    assert(unlink(part)==0 && unlink(folder_alias)==0 && rmdir(axle)==0);
+    press(root,S_PROGRAM_SCAN);dashboard_update();
+    assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)));
+    press(root,S_PROGRAM_PARENT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"/JOBS") && has_label(root,tr(NULL,S_PROGRAM_NONE)));
+    press(root,S_PROGRAM_PARENT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_CARD_ROOT)) && !has_label(root,"G1 Z-40"));
+    assert(rmdir(jobs)==0);
     for(unsigned i=0;i<=PROGRAM_LIST_CAPACITY;i++)assert(unlink(extra[i])==0);
     for(unsigned i=0;i<257;i++) {
         char ignored[96];snprintf(ignored,sizeof(ignored),"%s/%03u.txt",directory,i);
