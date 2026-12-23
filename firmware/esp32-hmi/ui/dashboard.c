@@ -907,8 +907,8 @@ static void create_manual_controls(lv_obj_t *root) {
 }
 
 void dashboard_create(void) {
-    threads_panel=NULL;threads_group=threads_page=threads_size=threads_variant=threads_turn_index=0;
-    threads_dirty=false;
+    threads_panel=NULL;threads_group=threads_page=0;threads_dirty=false;
+    threads_size=threads_variant=threads_turn_index=0;
     settings_panel=NULL;firmware_view=(firmware_view_t){0};firmware_info_reset(&firmware_info);
     program_panel=NULL;program_intent=-1;program_busy=program_available=false;program_count=0;
     program_name[0]='\0';program_first=(program_cursor){0};program_history_count=0;program_text_next=false;
