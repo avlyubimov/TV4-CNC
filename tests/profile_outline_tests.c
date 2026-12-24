@@ -59,5 +59,15 @@ int main(void) {
     assert(outline.count==5 && outline.points[1].radial_um==8890);
     assert(!part_catalog_preview(PART_MORSE,0,0,UINT32_MAX,&dimensions,&outline) && !outline.count);
     assert(!part_catalog_preview(PART_GROUPS,0,0,0,&dimensions,&outline) && !outline.count);
+    part_groove_dimensions groove;
+    assert(part_catalog_count(PART_GROOVE)==8);
+    assert(part_catalog_groove(3,&groove,&outline));
+    assert(!groove.bore && groove.base_um==20000 && groove.groove_min_um==18870 &&
+           groove.groove_max_um==19000 && groove.width_min_um==1300);
+    assert(outline.count==6 && outline.points[2].radial_um==-500 && outline.points[3].z_um==2600);
+    assert(part_catalog_groove(6,&groove,&outline));
+    assert(groove.bore && groove.groove_min_um==21000 && groove.groove_max_um==21130 &&
+           groove.width_min_um==1100 && outline.points[2].radial_um==500);
+    assert(!part_catalog_groove(8,&groove,&outline) && !outline.count);
     return 0;
 }

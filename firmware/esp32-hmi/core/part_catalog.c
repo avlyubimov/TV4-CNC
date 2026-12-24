@@ -47,12 +47,28 @@ static const struct {
     [PART_MORSE]={morse,sizeof(morse)/sizeof(*morse)},
 };
 
+static const struct {
+    const char *designation;
+    part_groove_dimensions dimensions;
+} grooves[]={
+    {"DSH-10", {10000,9540,9600,1100,false}},
+    {"DSH-12", {12000,11390,11500,1100,false}},
+    {"DSH-16", {16000,15090,15200,1100,false}},
+    {"DSH-20", {20000,18870,19000,1300,false}},
+    {"DHO-12", {12000,12500,12610,1100,true}},
+    {"DHO-16", {16000,16800,16910,1100,true}},
+    {"DHO-20", {20000,21000,21130,1100,true}},
+    {"DHO-25", {25000,26200,26410,1300,true}},
+};
+
 size_t part_catalog_count(part_group group) {
+    if(group==PART_GROOVE)return sizeof(grooves)/sizeof(*grooves);
     return (unsigned)group<PART_GROUPS?catalog[group].count:0;
 }
 
 const char *part_catalog_designation(part_group group,size_t index) {
-    return index<part_catalog_count(group)?catalog[group].entries[index].designation:NULL;
+    if(index>=part_catalog_count(group))return NULL;
+    return group==PART_GROOVE?grooves[index].designation:catalog[group].entries[index].designation;
 }
 
 static void cone_outline(profile_outline *outline,part_dimensions dimensions) {
@@ -98,7 +114,7 @@ static void ring_outline(profile_outline *outline,part_dimensions dimensions) {
 bool part_catalog_preview(part_group group,size_t index,uint32_t cone_small_um,uint32_t cone_length_um,
                           part_dimensions *dimensions,profile_outline *outline) {
     *dimensions=(part_dimensions){0};outline->count=0;
-    if(index>=part_catalog_count(group))return false;
+    if(group==PART_GROOVE || index>=part_catalog_count(group))return false;
 
     const part_entry *entry=&catalog[group].entries[index];
     if(group==PART_CONE || group==PART_MORSE) {
@@ -131,5 +147,21 @@ bool part_catalog_end_view(part_group group,size_t index,profile_outline *outlin
     part_dimensions dimensions=catalog[group].entries[index].dimensions;
     append_circle(outline,dimensions.outside_um);
     append_circle(outline,dimensions.inside_um);
+    return true;
+}
+
+
+bool part_catalog_groove(size_t index,part_groove_dimensions *dimensions,profile_outline *outline) {
+    *dimensions=(part_groove_dimensions){0};outline->count=0;
+    if(index>=part_catalog_count(PART_GROOVE))return false;
+    *dimensions=grooves[index].dimensions;
+    int32_t base=(int32_t)dimensions->base_um;
+    int32_t near_surface=(int32_t)(dimensions->bore?dimensions->groove_min_um:dimensions->groove_max_um);
+    int32_t step=(near_surface-base)/2;
+    int32_t width=(int32_t)dimensions->width_min_um;
+    *outline=(profile_outline){.count=6,.points={
+        {0,0,true}, {width,0,false}, {width,step,false},
+        {2*width,step,false}, {2*width,0,false}, {3*width,0,false},
+    }};
     return true;
 }

@@ -189,6 +189,19 @@ UI читает статическую очередь длиной 1 без I²C
   посмотреть в сечении и с торца.
   [ISO 7089:2000](https://www.iso.org/standard/13666.html),
   [размерный ряд Würth](https://www.wuerth-industrie.nl/web/media/downloads/pdf/exclude/Verbindungselemente.pdf#page=93).
+- **Канавки под стопорные кольца.** Четыре размера Rotor Clip DSH для
+  валов (DIN 471) и четыре DHO для отверстий (DIN 472). Панель показывает
+  номинальный диаметр детали, диапазон диаметра канавки Dg и минимальную
+  ширину m. Эскиз показывает сечение у поверхности детали при наименьшей
+  глубине из указанного диапазона.
+  [DSH-10](https://www.rotorclip.com/product/dsh-10/),
+  [DSH-12](https://www.rotorclip.com/de/product-de/dsh-12/),
+  [DSH-16](https://www.rotorclip.com/product/dsh-16/),
+  [DSH-20](https://www.rotorclip.com/product/dsh-20/),
+  [DHO-12](https://www.rotorclip.com/product/dho-12/),
+  [DHO-16](https://www.rotorclip.com/product/dho-16/),
+  [DHO-20](https://www.rotorclip.com/product/dho-20/),
+  [DHO-25](https://www.rotorclip.com/product/dho-25/).
 
 Каждый эскиз относится к выбранным размерам. Класс допуска, материал и
 конструкция покупного изделия сверяются по его спецификации. Экран
