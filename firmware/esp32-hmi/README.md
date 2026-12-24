@@ -130,6 +130,8 @@ UI читает статическую очередь длиной 1 без I²C
 Выберите группу и обозначение. Для метрической резьбы доступны основной
 и мелкие шаги, для дюймовой — варианты UNC и UNF с числом ниток на дюйм.
 Группа «Трубная G» показывает номинальный трубный размер и число ниток на дюйм.
+В группах «Коническая R» и «Трубная NPT» доступны типоразмеры от 1/8″ до 2″.
+NPT использует 11,5 ниток на дюйм у размеров 1″, 1¼″, 1½″ и 2″.
 
 Вкладка «Ходовая Tr» содержит восемь ходовых трапецеидальных размеров
 с основным профилем 30°. Размеры сверены с каталогом igus, форма и назначение
@@ -155,11 +157,19 @@ UI читает статическую очередь длиной 1 без I²C
 [ASME B1.1](https://www.asme.org/codes-standards/find-codes-standards/b1-1-unified-inch-screw-threads-un-unr-thread-form),
 [ISO 228-1](https://www.iso.org/standard/33777.html).
 
+Эскизы R и NPT показывают профиль наружной конической резьбы. Диаметр
+меняется на 1 мм на каждые 16 мм вдоль оси. У R скругления и угол 55°,
+у NPT плоские вершины и впадины с углом 60°. Номинальный трубный размер
+следует читать как обозначение. На эскизе отсутствуют размеры калибра,
+длины свинчивания и контрольные диаметры.
+
 Источники таблиц.
 
 - Метрические шаги — [ISO 261](https://www.iso.org/standard/4165.html), [таблица ISO 262 Bossard](https://www.bossard.com/ch-en/-/media/bossard-group/website/documents/technical-resources/en/f-079-en.pdf#page=2) и [таблица мелких шагов Radii](https://www.radii.com.mx/en/tools/reference-tables/iso-261-metric-threads).
 - UNC и UNF — [справочник Walter](https://cdn.walter-tools.com/files/sitecollectiondocuments/downloads/global/manuals/en-gb/technical-compendium-threading-2024-en.pdf#page=87).
 - Трубная G — [ISO 228-1](https://www.iso.org/standard/33777.html) и [таблица Micro Components](https://www.micro-components.com/resources/threads/whitworth-pipe-thread/).
+- Трубная R — [ISO 7-1](https://www.iso.org/standard/20819.html) и [таблица Micro Components](https://www.micro-components.com/resources/threads/tapered-whitworth-pipe-thread/).
+- Трубная NPT — [ASME B1.20.1](https://www.asme.org/codes-standards/find-codes-standards/b1201-pipe-threads-general-purpose-inch) и [таблица номинальных шагов](https://teshigroup.com/dimensional-standards/npt-thread-dimensions-asme-b1-20-1/).
 
 ### Библиотека деталей
 

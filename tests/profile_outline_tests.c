@@ -31,6 +31,12 @@ int main(void) {
     assert(outline.points[2].z_um==1268 && outline.points[3].z_um==2732);
     assert(outline.points[15].z_um==12000);
 
+    assert(profile_thread_outline(&outline,PROFILE_THREAD_BSPT,3200));
+    assert(outline.count==55 && outline.points[18].z_um==3200 && outline.points[18].radial_um==100);
+    assert(outline.points[54].z_um==9600 && outline.points[54].radial_um==300);
+    assert(profile_thread_outline(&outline,PROFILE_THREAD_NPT,3200));
+    assert(outline.count==16 && outline.points[2].radial_um==2608);
+    assert(outline.points[15].z_um==9600 && outline.points[15].radial_um==300);
     assert(!profile_thread_outline(&outline,PROFILE_THREAD_60,0) && !outline.count);
     assert(!profile_thread_outline(&outline,PROFILE_THREAD_60,UINT32_MAX) && !outline.count);
     part_dimensions dimensions;

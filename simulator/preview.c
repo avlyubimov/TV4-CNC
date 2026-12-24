@@ -259,7 +259,8 @@ static void thread_reference_preview(lv_obj_t *root) {
     press(root,S_THREADS);
     assert(dashboard_get_view()==VIEW_THREADS && lv_obj_get_child_count(root)==children+1);
     assert(has_label(root,"M3") && has_label(root,"0,350") && has_label(root,"1 / 5"));
-    const string_id controls[]={S_THREADS_METRIC,S_THREADS_UN,S_THREADS_PIPE,S_PREVIOUS,S_NEXT,S_THREADS_BACK};
+    const string_id controls[]={S_THREADS_METRIC,S_THREADS_UN,S_THREADS_PIPE,S_THREADS_BSPT,
+                                S_THREADS_NPT,S_PREVIOUS,S_NEXT,S_THREADS_BACK};
     for(unsigned i=0;i<sizeof(controls)/sizeof(*controls);i++) {
         lv_obj_t *button=find_button(root,tr(NULL,controls[i]));
         assert(button && lv_obj_has_flag(button,LV_OBJ_FLAG_CLICKABLE) && lv_obj_get_height(button)>=44);
@@ -313,6 +314,25 @@ static void thread_reference_preview(lv_obj_t *root) {
     assert(has_label(root,tr(NULL,S_THREADS_SECTION_G)) && has_label(root,"1,337"));
     save_frame("thread-profile-whitworth");
     press(root,S_THREADS_BACK_TO_TRAVEL);
+    press(root,S_THREADS_BSPT);
+    press_text(root,"R 1/2");
+    assert(has_label(root,"Ниток/дюйм · 14") && has_label(root,"1,814") && has_label(root,"18,143"));
+    press(root,S_THREADS_PROFILE);
+    assert(has_label(root,tr(NULL,S_THREADS_SECTION_BSPT)));
+    save_frame("thread-profile-bspt");
+    press(root,S_THREADS_BACK_TO_TRAVEL);
+    press(root,S_THREADS_NPT);
+    press_text(root,"1/4 NPT");
+    assert(has_label(root,"Ниток/дюйм · 18") && has_label(root,"1,411"));
+    press(root,S_NEXT);
+    press_text(root,"1 NPT");
+    assert(has_label(root,"Ниток/дюйм · 11,5") && has_label(root,"2,209") && has_label(root,"22,087"));
+    press(root,S_THREADS_PROFILE);
+    assert(has_label(root,tr(NULL,S_THREADS_SECTION_NPT)));
+    save_frame("thread-profile-npt");
+    press(root,S_THREADS_BACK_TO_TRAVEL);
+    press(root,S_THREADS_PIPE);
+    press_text(root,"G 1/4");
     press(root,S_THREADS_BACK);
     assert(dashboard_get_view()==VIEW_TOOLS && lv_obj_get_child_count(root)==children);
     press(root,S_THREADS);

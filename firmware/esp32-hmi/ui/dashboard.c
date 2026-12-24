@@ -29,7 +29,10 @@ static bool view_requested;
 static lv_obj_t *home_objects[96], *navigation[6], *diag_panel, *log_panel, *tools_panel, *wifi_panel;
 static lv_obj_t *settings_panel;
 enum { THREADS_PER_PAGE = 4, THREAD_VARIANTS = 4, THREAD_TURN_OPTIONS = 3 };
-typedef enum { THREAD_METRIC, THREAD_UNIFIED, THREAD_PIPE, THREAD_TRAPEZOID, THREAD_GROUPS } thread_group;
+typedef enum {
+    THREAD_METRIC, THREAD_UNIFIED, THREAD_PIPE, THREAD_TRAPEZOID,
+    THREAD_BSPT, THREAD_NPT, THREAD_GROUPS,
+} thread_group;
 static lv_obj_t *threads_panel, *threads_tabs[THREAD_GROUPS], *threads_sizes[THREADS_PER_PAGE];
 static lv_obj_t *threads_previous, *threads_next, *threads_page_label;
 static lv_obj_t *threads_designation, *threads_pitch, *threads_travel, *threads_options;
@@ -261,7 +264,8 @@ dashboard_view_t dashboard_get_view(void) { return view; }
 
 typedef struct {
     const char *size;
-    /* Metric values are micrometres; inch and pipe values are threads per inch. */
+    /* Metric values are micrometres. NPT stores twice the threads per inch
+     * to represent 11.5 exactly. Other inch rows store integer TPI. */
     uint16_t variants[THREAD_VARIANTS];
 } thread_row;
 static const thread_row metric_threads[] = {
@@ -287,6 +291,14 @@ static const thread_row trapezoid_threads[]={
     {"Tr 8", {1500}}, {"Tr 10", {2000}}, {"Tr 12", {3000}}, {"Tr 16", {4000}},
     {"Tr 20", {4000}}, {"Tr 24", {5000}}, {"Tr 30", {6000}}, {"Tr 40", {7000}},
 };
+static const thread_row bspt_threads[]={
+    {"R 1/8", {28}}, {"R 1/4", {19}}, {"R 3/8", {19}}, {"R 1/2", {14}}, {"R 3/4", {14}},
+    {"R 1", {11}}, {"R 1 1/4", {11}}, {"R 1 1/2", {11}}, {"R 2", {11}},
+};
+static const thread_row npt_threads[]={
+    {"1/8 NPT", {54}}, {"1/4 NPT", {36}}, {"3/8 NPT", {36}}, {"1/2 NPT", {28}}, {"3/4 NPT", {28}},
+    {"1 NPT", {23}}, {"1 1/4 NPT", {23}}, {"1 1/2 NPT", {23}}, {"2 NPT", {23}},
+};
 static const struct {
     const thread_row *rows;
     unsigned count;
@@ -296,6 +308,8 @@ static const struct {
     [THREAD_UNIFIED]={unified_threads, sizeof(unified_threads)/sizeof(*unified_threads), S_THREADS_UN},
     [THREAD_PIPE]={pipe_threads, sizeof(pipe_threads)/sizeof(*pipe_threads), S_THREADS_PIPE},
     [THREAD_TRAPEZOID]={trapezoid_threads, sizeof(trapezoid_threads)/sizeof(*trapezoid_threads), S_THREADS_TR},
+    [THREAD_BSPT]={bspt_threads, sizeof(bspt_threads)/sizeof(*bspt_threads), S_THREADS_BSPT},
+    [THREAD_NPT]={npt_threads, sizeof(npt_threads)/sizeof(*npt_threads), S_THREADS_NPT},
 };
 
 static void threads_group_event(lv_event_t *event) {
@@ -348,17 +362,20 @@ static void refresh_thread_detail(void) {
     unsigned turns=threads_turns[threads_turn_index];
     unsigned pitch=value, travel=value*turns;
     bool metric_pitch=threads_group==THREAD_METRIC || threads_group==THREAD_TRAPEZOID;
+    unsigned tpi_scale=threads_group==THREAD_NPT?2:1;
     if(!metric_pitch) {
-        pitch=(25400u+value/2u)/value;
-        travel=(25400u*turns+value/2u)/value;
+        unsigned inch=25400u*tpi_scale;
+        pitch=(inch+value/2u)/value;
+        travel=(inch*turns+value/2u)/value;
     }
     lv_label_set_text_static(threads_designation,row->size);
     lv_label_set_text_fmt(threads_pitch,"%u,%03u",pitch/1000u,pitch%1000u);
     lv_label_set_text_fmt(threads_travel,"%u,%03u",travel/1000u,travel%1000u);
     bool multiple_steps=row->variants[1]!=0;
-    bool display_tpi=threads_group==THREAD_PIPE;
+    bool display_tpi=threads_group==THREAD_PIPE || threads_group==THREAD_BSPT || threads_group==THREAD_NPT;
     lv_obj_update_flag(threads_options,LV_OBJ_FLAG_HIDDEN,!multiple_steps && !display_tpi);
-    if(display_tpi)lv_label_set_text_fmt(threads_options,"%s · %u",tr(NULL,S_THREADS_TPI),value);
+    if(display_tpi)lv_label_set_text_fmt(threads_options,"%s · %u%s",tr(NULL,S_THREADS_TPI),
+                                         value/tpi_scale,value%tpi_scale?",5":"");
     else if(multiple_steps)lv_label_set_text_static(threads_options,tr(NULL,S_THREADS_PITCH_OPTIONS));
     for(unsigned i=0;i<THREAD_VARIANTS;i++) {
         lv_obj_t *button=threads_variants[i];
@@ -385,9 +402,10 @@ static void refresh_thread_detail(void) {
         int graph_top=multiple_steps?127:70;
         lv_obj_set_y(threads_profile_graph,graph_top);
         lv_obj_set_height(threads_profile_graph,203-graph_top);
-        static const string_id captions[]={S_THREADS_SECTION_M,S_THREADS_SECTION_UN,S_THREADS_SECTION_G,S_THREADS_SECTION_TR};
+        static const string_id captions[]={S_THREADS_SECTION_M,S_THREADS_SECTION_UN,S_THREADS_SECTION_G,
+                                           S_THREADS_SECTION_TR,S_THREADS_SECTION_BSPT,S_THREADS_SECTION_NPT};
         static const profile_thread_form forms[]={PROFILE_THREAD_60,PROFILE_THREAD_60,
-                                                   PROFILE_THREAD_WHITWORTH,PROFILE_THREAD_TRAPEZOID};
+            PROFILE_THREAD_WHITWORTH,PROFILE_THREAD_TRAPEZOID,PROFILE_THREAD_BSPT,PROFILE_THREAD_NPT};
         profile_thread_outline(&thread_outline,forms[threads_group],pitch);
         lv_label_set_text_static(threads_profile_caption,tr(NULL,captions[threads_group]));
         lv_obj_invalidate(threads_profile_graph);
@@ -436,8 +454,10 @@ static void create_threads(lv_obj_t *root) {
     lv_obj_add_event_cb(back,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_TOOLS);
     threads_profile_button=catalog_button(threads_panel,S_THREADS_PROFILE,347,7,152,threads_profile_event,0);
     muted(label(threads_panel,tr(NULL,S_THREADS_NOTE),16,39,324));
+    const int gap=4,tab_width=(672-(THREAD_GROUPS-1)*gap)/THREAD_GROUPS;
     for(unsigned i=0;i<THREAD_GROUPS;i++)
-        threads_tabs[i]=catalog_button(threads_panel,thread_groups[i].tab,16+169*(int)i,60,165,threads_group_event,i);
+        threads_tabs[i]=catalog_button(threads_panel,thread_groups[i].tab,
+                                       16+(tab_width+gap)*(int)i,60,tab_width,threads_group_event,i);
     for(unsigned i=0;i<THREADS_PER_PAGE;i++)
         threads_sizes[i]=catalog_button(threads_panel,S_EMPTY,16,110+47*(int)i,191,threads_size_event,i);
     threads_previous=catalog_button(threads_panel,S_PREVIOUS,16,299,68,threads_page_event,0);
