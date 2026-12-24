@@ -1,0 +1,38 @@
+{
+  "source_commit": "0be78a7242378827ab869409179860e2dfe5e489",
+  "host_tests": 341,
+  "sanitizer_tests": 341,
+  "builds": {
+    "6.1.1/headless": {
+      "bytes": 977920,
+      "sha256": "2b80a74018947b5860d97f686cfc49a6c82e514193b484665fc51f4a9d8c8184"
+    },
+    "6.1.1/rev12": {
+      "bytes": 1488752,
+      "sha256": "674ee92db65d45abac244e4a6e3e2efb37fd98e5eb6dc00aa445429d8990bc1a"
+    },
+    "6.1.1/rev12-ota-can-program-sd": {
+      "bytes": 1615616,
+      "sha256": "783fae26f576b85dfe2e61ac23393fe2c80b0de4152eca6706fc08f89d51e4f5"
+    },
+    "5.3.2/headless": {
+      "bytes": 1001696,
+      "sha256": "957eb03ca3a3209b9a1a92ad392192b8997c573ec4730678f763318f45f400a9"
+    },
+    "5.3.2/rev12": {
+      "bytes": 1444352,
+      "sha256": "2d73c2ca386e033e07119398bc32d0e0f9a003ebbf7f71a2d2eb8e703ea94529"
+    },
+    "5.3.2/rev12-ota-can-program-sd": {
+      "bytes": 1566544,
+      "sha256": "20daf125f6e96599667c25db1c524c12df523deeef0e47b5a6bdc9aece9a51a0"
+    }
+  },
+  "tree_sha": "905544f29e83d2c4f89e1ff7f251d9881f2dc27c",
+  "lvgl_pointer_checks": "PASS with RGB565 and with ASan/UBSan",
+  "geometry_checks": {
+    "cones": 2048,
+    "spheres": 2048,
+    "tapered_thread_outlines": 14
+  }
+}
