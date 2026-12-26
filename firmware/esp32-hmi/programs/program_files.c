@@ -213,28 +213,64 @@ static program_status list_files(const char *directory, const program_request *r
 
 /* Use bounded reads in the storage worker. Count physical lines exactly as the
  * preview does: CR, LF and CRLF delimit records, display wraps do not. */
-static program_status locate_line(FILE *file, program_cursor *cursor, uint32_t size)
+static program_status locate_line(FILE *file, program_cursor *cursor, uint32_t size, bool block)
 {
     uint32_t target = cursor->line, line = 1;
-    if (!target) return PROGRAM_LINE_MISSING;
-    bool after_cr = false;
+    if ((!target && !block) || (block && target > 999999u)) return PROGRAM_LINE_MISSING;
+    enum { START, BOM_SECOND, BOM_THIRD, NUMBER, SKIP } state = START;
+    uint32_t beginning = 0, value = 0;
+    bool digits = false, after_cr = false;
     for (uint32_t pos = 0; pos < size && pos < GCODE_PLOT_BYTES; pos++) {
         int c = fgetc(file);
         if (c == EOF) return PROGRAM_READ_ERROR;
         if (after_cr && c == '\n') {
             after_cr = false;
+            beginning = pos + 1;
             continue;
         }
-        if (line == target) {
+        if (!block && line == target) {
             cursor->offset = pos;
             return PROGRAM_OK;
         }
         if ((c < 32 && c != '\t' && c != '\r' && c != '\n') || c == 127)
             return PROGRAM_NOT_TEXT;
         after_cr = c == '\r';
-        if (after_cr || c == '\n') line++;
+        if (block) {
+            /* Match only an initial N word. A delimiter or actual EOF must
+             * prove the number complete, including at the scan boundary. */
+            if (!pos && c == 0xef) state = BOM_SECOND;
+            else if (state == BOM_SECOND) state = c == 0xbb ? BOM_THIRD : SKIP;
+            else if (state == BOM_THIRD) state = c == 0xbf ? START : SKIP;
+            else if (state == START) {
+                if (c == 'N' || c == 'n') state = NUMBER;
+                else if (c != ' ' && c != '\t') state = SKIP;
+            } else if (state == NUMBER) {
+                if (c >= '0' && c <= '9') {
+                    digits = true;
+                    value = value * 10u + (unsigned)(c - '0');
+                    if (value > target) state = SKIP;
+                } else {
+                    bool boundary = c == ' ' || c == '\t' || after_cr || c == '\n' ||
+                                    c == ';' || c == '(' || (c >= 'A' && c <= 'Z') ||
+                                    (c >= 'a' && c <= 'z');
+                    if (digits && value == target && boundary) goto found;
+                    state = SKIP;
+                }
+            }
+        }
+        if (after_cr || c == '\n') {
+            line++;
+            beginning = pos + 1;
+            state = START;
+            digits = false;
+            value = 0;
+        }
     }
-    return size > GCODE_PLOT_BYTES ? PROGRAM_SEARCH_LIMIT : PROGRAM_LINE_MISSING;
+    if (size > GCODE_PLOT_BYTES) return PROGRAM_SEARCH_LIMIT;
+    if (!block || !digits || state != NUMBER || value != target) return PROGRAM_LINE_MISSING;
+found:
+    *cursor = (program_cursor){.line = line, .offset = beginning};
+    return PROGRAM_OK;
 }
 
 /* Store only glyphs in the panel font. Do not feed a re-encoded preview
@@ -336,7 +372,7 @@ static program_status read_program(const char *directory, const program_request 
     if (!file_stamp(path, &stamp)) return PROGRAM_FILE_CHANGED;
     bool plot = request->kind == PROGRAM_PLOT;
     program_cursor cursor = request->cursor;
-    bool find = request->kind == PROGRAM_FIND_LINE;
+    bool find = request->kind == PROGRAM_FIND_LINE || request->kind == PROGRAM_FIND_BLOCK;
     if (find) {
         if (!same_stamp(stamp, request->stamp)) return PROGRAM_FILE_CHANGED;
     } else if (cursor.line || plot) {
@@ -359,7 +395,7 @@ static program_status read_program(const char *directory, const program_request 
     } else {
         result->preview.stamp = original;
         strcpy(result->preview.name, name);
-        if (find) status = locate_line(file, &cursor, stamp.size);
+        if (find) status = locate_line(file, &cursor, stamp.size, request->kind == PROGRAM_FIND_BLOCK);
         if (status == PROGRAM_OK) status = read_preview(file, cursor, result);
     }
     if (fclose(file) != 0) return PROGRAM_READ_ERROR;

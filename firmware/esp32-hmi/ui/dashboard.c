@@ -95,6 +95,9 @@ static int program_intent;
 static char program_filter[PROGRAM_FILTER_SIZE],pending_filter[PROGRAM_FILTER_SIZE];
 static lv_obj_t *program_filter_button,*program_find,*line_panel,*line_digits,*line_open,*line_hint;
 static unsigned long requested_line;
+static unsigned line_length;
+static bool by_block;
+static lv_obj_t *seek_modes[2];
 static bool program_busy,program_available,program_list_previous,program_list_next,program_text_next;
 static program_cursor program_first,program_next,program_history[PROGRAM_HISTORY];
 static program_file_stamp program_stamp;
@@ -1020,24 +1023,33 @@ static void program_availability(void) {
 
 /* The dialog covers the browser only, keeping the common STOP accessible.
  * Requests and dialog destruction are deferred until after the LVGL event. */
-enum { LINE_ERASE=10,LINE_CLEAR,LINE_CANCEL,LINE_OPEN };
+enum { LINE_ERASE=10,LINE_CLEAR,LINE_CANCEL,LINE_OPEN,LINE_MODE,BLOCK_MODE };
 static void line_key(lv_event_t *event) {
     unsigned key=(unsigned)(uintptr_t)lv_event_get_user_data(event);
     if(key==LINE_CANCEL || key==LINE_OPEN) {
-        if(key==LINE_OPEN && (!requested_line || requested_line>GCODE_PLOT_BYTES))return;
+        if(key==LINE_OPEN && (!line_length || (!by_block && (!requested_line || requested_line>GCODE_PLOT_BYTES))))return;
         program_intent=key==LINE_OPEN?PROGRAM_OPEN_LINE:PROGRAM_FIND;
         return;
     }
-    if(key==LINE_ERASE)requested_line/=10;
-    else if(key==LINE_CLEAR)requested_line=0;
-    else if(key<10 && requested_line<100000u)
+    if(key==LINE_MODE || key==BLOCK_MODE) {
+        by_block=key==BLOCK_MODE;
+        for(unsigned i=0;i<2;i++)lv_obj_set_state(seek_modes[i],LV_STATE_CHECKED,i==(unsigned)by_block);
+    } else if(key==LINE_ERASE && line_length) {
+        requested_line/=10;
+        line_length--;
+    } else if(key==LINE_CLEAR) {
+        requested_line=0;
+        line_length=0;
+    } else if(key<10 && line_length<6) {
         requested_line=requested_line*10+key;
-    if(requested_line)lv_label_set_text_fmt(line_digits,"%lu",requested_line);
+        line_length++;
+    }
+    if(line_length)lv_label_set_text_fmt(line_digits,"%0*lu",(int)line_length,requested_line);
     else lv_label_set_text_static(line_digits,"");
-    bool too_big=requested_line>GCODE_PLOT_BYTES;
-    lv_label_set_text_static(line_hint,tr(NULL,too_big?S_LINE_MAX:S_LINE_HINT));
+    bool too_big=!by_block && requested_line>GCODE_PLOT_BYTES;
+    lv_label_set_text_static(line_hint,tr(NULL,by_block?S_BLOCK_HINT:too_big?S_LINE_MAX:S_LINE_HINT));
     lv_obj_set_style_text_color(line_digits,lv_color_hex(too_big?0xffbc68:0x51d2ff),0);
-    lv_obj_set_state(line_open,LV_STATE_DISABLED,!requested_line || too_big);
+    lv_obj_set_state(line_open,LV_STATE_DISABLED,!line_length || (!by_block && !requested_line) || too_big);
 }
 
 static lv_obj_t *line_button(string_id id,unsigned key,int x,int y,int width) {
@@ -1056,15 +1068,22 @@ static void close_line_panel(void) {
 }
 
 static void open_line_panel(void) {
-    requested_line=0;
+    requested_line=0;line_length=0;by_block=false;
     lv_obj_add_flag(program_panel,LV_OBJ_FLAG_HIDDEN);
     line_panel=panel(lv_obj_get_parent(program_panel),89,56,705,347,0x111f29);
     lv_obj_add_flag(line_panel,LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t *name=label(line_panel,program_name,22,21,300);
+    lv_obj_t *name=label(line_panel,program_name,22,10,300);
     lv_label_set_long_mode(name,LV_LABEL_LONG_DOT);
     muted(name);
-    lv_obj_t *heading=label(line_panel,tr(NULL,S_LINE_SEEK),22,61,294);
-    lv_obj_set_style_text_font(heading,&tv4_ru_20,0);
+    for(unsigned i=0;i<2;i++) {
+        lv_obj_t *mode=button(line_panel,i?S_BY_BLOCK:S_BY_LINE,-1,22+145*(int)i,35,141,52,false);
+        lv_obj_add_flag(mode,LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(mode,line_key,LV_EVENT_CLICKED,(void *)(uintptr_t)(i?BLOCK_MODE:LINE_MODE));
+        lv_obj_set_style_bg_color(mode,lv_color_hex(0x008adf),LV_STATE_CHECKED);
+        lv_obj_set_style_bg_grad_color(mode,lv_color_hex(0x0052a4),LV_STATE_CHECKED);
+        seek_modes[i]=mode;
+    }
+    lv_obj_add_state(seek_modes[0],LV_STATE_CHECKED);
     lv_obj_t *field=panel(line_panel,22,97,286,67,0x07131e);
     line_digits=label(field,"",14,11,255);
     lv_obj_set_style_text_align(line_digits,LV_TEXT_ALIGN_RIGHT,0);
@@ -1255,8 +1274,8 @@ static bool program_page_request(unsigned action, program_request *request) {
         memcpy(request->name,program_name,sizeof(request->name));
         request->stamp=program_stamp;
     } else if(action==PROGRAM_OPEN_LINE) {
-        if(!program_name[0] || !requested_line)return false;
-        request->kind=PROGRAM_FIND_LINE;
+        if(!program_name[0] || !line_length || (!by_block && !requested_line))return false;
+        request->kind=by_block?PROGRAM_FIND_BLOCK:PROGRAM_FIND_LINE;
         memcpy(request->name,program_name,sizeof(request->name));
         request->stamp=program_stamp;
         request->cursor.line=(uint32_t)requested_line;
@@ -1302,7 +1321,7 @@ static void update_program_view(void) {
     if(program_busy && program_storage_poll(&result)) {
         program_busy=false;
         if(result.status==PROGRAM_LINE_MISSING)
-            lv_label_set_text_fmt(program_status_text,tr(NULL,S_LINE_MISSING),requested_line);
+            lv_label_set_text_fmt(program_status_text,tr(NULL,result.kind==PROGRAM_FIND_BLOCK?S_BLOCK_MISSING:S_LINE_MISSING),requested_line);
         else if(result.status==PROGRAM_SEARCH_LIMIT)
             lv_label_set_text_static(program_status_text,tr(NULL,S_LINE_TOO_FAR));
         else if(result.status!=PROGRAM_OK) {
