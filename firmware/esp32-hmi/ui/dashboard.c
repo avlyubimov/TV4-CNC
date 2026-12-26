@@ -868,7 +868,7 @@ static void create_program_view(lv_obj_t *root) {
     lv_obj_add_flag(program_show_plot,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_opa(program_show_plot,LV_OPA_50,LV_STATE_DISABLED);
     lv_obj_add_event_cb(program_show_plot,program_click,LV_EVENT_CLICKED,(void *)(uintptr_t)PROGRAM_TOGGLE_PLOT);
-    program_status_text=label(program_panel,tr(NULL,S_PROGRAM_OFF),14,52,666);
+    program_status_text=label(program_panel,tr(NULL,S_PROGRAM_OFF),14,50,666);
     lv_obj_set_style_text_font(program_status_text,&tv4_ru_14,0);
     lv_obj_t *list=panel(program_panel,14,69,242,221,0x1a2935);
     program_location=label(list,tr(NULL,S_PROGRAM_CARD_ROOT),9,5,224);
@@ -934,6 +934,11 @@ static void clear_program_preview(void) {
         lv_label_set_text_static(program_numbers[i],"");
         lv_label_set_text_static(program_lines[i],"");
     }
+}
+
+static void show_program_details(void) {
+    lv_label_set_text_fmt(program_status_text,tr(NULL,S_PROGRAM_BYTES),
+                          (unsigned long)program_stamp.size,(unsigned long)program_first.line);
 }
 
 static void program_show_page(const program_result *result) {
@@ -1038,12 +1043,20 @@ static void update_program_view(void) {
             program_list_next=result.list.next;
             memcpy(program_items,result.list.items,sizeof(program_items));
             string_id status=result.list.truncated?S_PROGRAM_LIMIT:program_count?S_PROGRAM_FILES:S_PROGRAM_NONE;
-            lv_label_set_text_static(program_status_text,tr(NULL,status));
+            if(result.list.card_bytes) {
+                /* Decimal gigabytes, rounded to tenths, matching the card packaging. */
+                unsigned long tenths=(unsigned long)((result.list.card_bytes+50000000u)/100000000u);
+                if(result.list.truncated || !program_count)
+                    lv_label_set_text_fmt(program_status_text,tr(NULL,result.list.truncated?
+                        S_PROGRAM_CARD_LIMIT:S_PROGRAM_CARD_EMPTY),tenths/10,tenths%10);
+                else lv_label_set_text_fmt(program_status_text,tr(NULL,S_PROGRAM_CARD_STATS),
+                    tenths/10,tenths%10,result.list.folders,result.list.programs);
+            } else lv_label_set_text_static(program_status_text,tr(NULL,status));
         } else if(result.kind==PROGRAM_PLOT) {
             show_program_plot(&result.plot);
         } else {
-            lv_label_set_text_static(program_status_text,tr(NULL,S_PROGRAM_PREVIEW));
             program_show_page(&result);
+            show_program_details();
         }
         program_controls();
     }
@@ -1052,7 +1065,7 @@ static void update_program_view(void) {
     program_intent=-1;
     if(action==PROGRAM_TOGGLE_PLOT && program_showing_plot) {
         program_plot_visibility(false);
-        lv_label_set_text_static(program_status_text,tr(NULL,S_PROGRAM_PREVIEW));
+        show_program_details();
         program_controls();
         return;
     }

@@ -53,11 +53,14 @@ bool __wrap_tool_storage_poll(tool_store_result *result) {
 }
 static const char *program_fixture;
 static bool program_pending;
+static uint64_t fixture_capacity;
 static program_result program_reply;
 bool __wrap_program_storage_available(void) { return program_fixture!=NULL; }
 bool __wrap_program_storage_request(const program_request *request) {
     assert(program_fixture && !program_pending);
     program_read_files(program_fixture,request,&program_reply);
+    if(request->kind==PROGRAM_LIST && program_reply.status==PROGRAM_OK)
+        program_reply.list.card_bytes=fixture_capacity;
     program_pending=true;
     return true;
 }
@@ -443,6 +446,7 @@ static void program_view_preview(lv_obj_t *root) {
     program_read_files(directory,&rejected,&report);
     assert(report.status==PROGRAM_FILE_CHANGED);
     program_fixture=directory;
+    fixture_capacity=UINT64_C(15625000)*512;
 
     press(root,S_PROGRAM);
     assert(dashboard_get_view()==VIEW_PROGRAM && find_button(root,tr(NULL,S_PROGRAM_SCAN)));
@@ -450,10 +454,14 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_PROGRAM_SCAN);
     assert(has_label(root,tr(NULL,S_PROGRAM_BUSY)));
     dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"microSD 8,0 ГБ    /    Папок: 0    /    Программ: 4"));
+    save_frame("sd-card-8gb");
     assert(find_button(root,"PASS_01.NGC") && find_button(root,"BINARY.NC"));
     assert(!find_button(root,"settings.txt") && !find_button(root,"/ .HIDDEN") && !find_button(root,"LINK.TAP"));
     press_text(root,"PART.NC");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"G0 X64 Z2"));
+    assert(has_label(root,"Только просмотр    /    62 байт    /    Со строки 1"));
+    save_frame("sd-card-text");
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_PLOT_LEGEND)) && !has_label(root,"G0 X64 Z2"));
     assert(plot_pixels()>200);
@@ -487,6 +495,7 @@ static void program_view_preview(lv_obj_t *root) {
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_TEXT_BACK)),LV_STATE_DISABLED));
     save_frame("program-preview");
     press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Только просмотр    /    240 байт    /    Со строки 11"));
     assert(has_label(root,"11") && has_label(root,"N28 (LINE)") && !has_label(root,"(PREVIEW)"));
     press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"22") && has_label(root,"N39 (LINE)"));
@@ -518,7 +527,9 @@ static void program_view_preview(lv_obj_t *root) {
     assert(unlink(other)==0 && unlink(alias)==0 && unlink(bad)==0 && unlink(wrapped)==0 &&
            unlink(profile)==0 && rmdir(folder)==0);
     press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
-    assert(has_label(root,tr(NULL,S_PROGRAM_NONE)));
+    assert(has_label(root,"microSD 8,0 ГБ    /    Нет программ .nc, .ngc, .tap, .gcode или папок"));
+    save_frame("sd-card-empty");
+    fixture_capacity=0;
     char extra[PROGRAM_LIST_CAPACITY+1][96];
     for(unsigned i=PROGRAM_LIST_CAPACITY+1;i-- > 0;) {
         snprintf(extra[i],sizeof(extra[i]),"%s/FILE_%u.NC",directory,i);
@@ -551,6 +562,7 @@ static void program_view_preview(lv_obj_t *root) {
     }
     program_request page={.kind=PROGRAM_LIST,.name="Проекты",.anchor_directory=true};
     program_read_files(directory,&page,&report);
+    assert(report.list.folders==1 && report.list.programs==5);
     assert(report.status==PROGRAM_OK && report.list.previous && report.list.next &&
            !report.list.items[0].directory && !strcmp(report.list.items[0].name,"FILE_0.NC"));
 

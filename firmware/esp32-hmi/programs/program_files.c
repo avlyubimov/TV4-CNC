@@ -166,6 +166,10 @@ static program_status list_files(const char *directory, const program_request *r
         if (folder ? !component_valid(entry->d_name) :
                      entry->d_type != DT_REG || !file_name_valid(entry->d_name))
             continue;
+        if (folder)
+            ++result->list.folders;
+        else
+            ++result->list.programs;
         if (anchored) {
             int order = compare_items(entry->d_name, folder, request->name, request->anchor_directory);
             if (request->before && order >= 0) { result->list.next = true; continue; }

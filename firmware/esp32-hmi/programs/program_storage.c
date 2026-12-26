@@ -74,9 +74,13 @@ static void read_card(const program_request *request, program_result *result)
         err = board_rev12_select_sd(true);
     if (err == ESP_OK)
         err = esp_vfs_fat_sdspi_mount(mount_path, &host, &slot, &mount, &card);
-    if (err == ESP_OK)
+    if (err == ESP_OK) {
         program_read_files(mount_path, request, result);
-    else
+        /* CSD is available until unmount. Avoid scanning the FAT for free clusters. */
+        if (result->kind == PROGRAM_LIST && result->status == PROGRAM_OK &&
+            card && card->csd.capacity > 0 && card->csd.sector_size > 0)
+            result->list.card_bytes = (uint64_t)card->csd.capacity * (uint64_t)card->csd.sector_size;
+    } else
         ESP_LOGW(tag, "Card read unavailable: %s", esp_err_to_name(err));
 
     esp_err_t unmount = card ? esp_vfs_fat_sdcard_unmount(mount_path, card) : ESP_OK;

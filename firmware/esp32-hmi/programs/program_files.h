@@ -46,6 +46,9 @@ typedef struct {
     union {
         struct {
             unsigned count;
+            /* Counts across all pages of this directory, within DIR_ENTRY_LIMIT. */
+            unsigned folders, programs;
+            uint64_t card_bytes; /* Physical capacity from CSD, zero when unavailable. */
             bool previous, next, truncated;
             program_item items[PROGRAM_LIST_CAPACITY];
         } list;
