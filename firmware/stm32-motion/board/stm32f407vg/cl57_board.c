@@ -83,9 +83,16 @@ void cl57_board_init(uint32_t boots)
     initialized=true;
 }
 
+static uint32_t period_us(uint32_t hz)
+{
+    /* C3 rounds the period up to avoid nominal overspeed on the 1 MHz grid.
+     * Preserve C1/C2 timer quantization exactly. */
+    return (TIMER_HZ+(CL57_C3?hz-1u:hz/2u))/hz;
+}
+
 static void set_period(uint32_t hz)
 {
-    uint32_t period=(TIMER_HZ+hz/2u)/hz;
+    uint32_t period=period_us(hz);
     tv4_bench_write32(T4(0x2c),period-1u);
     tv4_bench_write32(T4(0x34),period-LOW_US);
 }
@@ -191,7 +198,9 @@ void cl57_board_poll(uint32_t now)
 
     timer_command(drive.ramp);
     drive.status.timer=(tv4_bench_read32(T4(0))&CNT_ENABLE)!=0;
-    drive.status.hz=drive.status.timer?(uint16_t)active_hz:0;
+    uint32_t frequency=active_hz;
+    if(CL57_C3 && frequency)frequency=TIMER_HZ/period_us(frequency);
+    drive.status.hz=drive.status.timer?(uint16_t)frequency:0;
     drive.status.pulses=emitted;
     tv4_bench_diag.motion_outputs=drive.status.timer?1u:0u;
     if(!drive.status.timer) {

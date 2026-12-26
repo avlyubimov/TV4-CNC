@@ -18,6 +18,8 @@ if [[ "$program_sd" == 1 && ( "$profile" == headless || "$reproducible" != 0 ) ]
 fi
 cl57="${TV4_CL57_BENCH:-0}"
 rpm60="${TV4_CL57_60RPM:-0}"
+rpm90="${TV4_CL57_90RPM:-0}"
+case "$rpm90:$rpm60:$cl57" in 0:*|1:0:1) ;; *) echo 'TV4_CL57_90RPM requires CL57 C3 alone' >&2; exit 2 ;; esac
 case "$rpm60:$cl57" in 0:*|1:1) ;; *) echo 'TV4_CL57_60RPM requires the explicit CL57 bench' >&2; exit 2 ;; esac
 case "$cl57" in 0|1) ;; *) echo 'TV4_CL57_BENCH must be 0 or 1' >&2; exit 2 ;; esac
 can_heartbeat="${TV4_CAN_HEARTBEAT:-0}"
@@ -95,6 +97,7 @@ if [[ "$mode" == docker ]]; then
     -e "TV4_REPRODUCIBLE_BUILD=$reproducible" \
     -e "TV4_CL57_BENCH=$cl57" \
     -e "TV4_CL57_60RPM=$rpm60" \
+    -e "TV4_CL57_90RPM=$rpm90" \
     -e "TV4_CAN_HEARTBEAT=$can_heartbeat" \
     -e "TV4_PROGRAM_SD=$program_sd" \
     -v "$project_root:/project" -w /project "$image" \
@@ -114,6 +117,7 @@ build="$project_root/build-idf-$version-$profile"
 if [[ "$can_heartbeat" == 1 ]]; then build+="-can"; fi
 if [[ "$cl57" == 1 ]]; then build+="-cl57"; fi
 if [[ "$rpm60" == 1 ]]; then build+="-60rpm"; fi
+if [[ "$rpm90" == 1 ]]; then build+="-90rpm"; fi
 if [[ "$program_sd" == 1 ]]; then build+="-program-sd"; fi
 if [[ "$reproducible" == 1 ]]; then build+="-reproducible"; fi
 if [[ "$memory_diagnostics" == 1 ]]; then build+="-memory-diagnostics"; fi
@@ -142,6 +146,9 @@ if [[ "$can_heartbeat" == 1 ]]; then
     if [[ "$rpm60" == 1 ]]; then
       defaults+=";$project_root/firmware/esp32-hmi/sdkconfig.cl57-60rpm"
       can_args+=(--cl57-60rpm)
+    elif [[ "$rpm90" == 1 ]]; then
+      defaults+=";$project_root/firmware/esp32-hmi/sdkconfig.cl57-90rpm"
+      can_args+=(--cl57-90rpm)
     fi
   fi
 fi

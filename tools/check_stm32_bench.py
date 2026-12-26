@@ -16,6 +16,7 @@ PROFILE = 'stm32f407vg-hsi-no-motion-v1'
 CAN_PROFILE = 'stm32f407vg-hsi-can-heartbeat-v1'
 CL57_PROFILE = 'stm32f407vg-hsi-cl57-bench-v1'
 CL57_60_PROFILE = 'stm32f407vg-hsi-cl57-bench-v2'
+CL57_90_PROFILE = 'stm32f407vg-hsi-cl57-bench-v3'
 RESERVED = {7, 8, 9, 10, 13, 95}
 
 
@@ -133,7 +134,8 @@ class Elf:
         return self.raw[start:start+length]
 
 
-def inspect(elf_path, binary_path, map_path, *, can_heartbeat=False, cl57=False, cl57_60rpm=False):
+def inspect(elf_path, binary_path, map_path, *, can_heartbeat=False, cl57=False, cl57_60rpm=False, cl57_90rpm=False):
+    require(not cl57_90rpm or (cl57 and not cl57_60rpm), "90rpm requires CL57 C3 only")
     require(not cl57_60rpm or cl57, "60rpm requires CL57")
     require(not cl57 or can_heartbeat, "CL57 must use the CAN link")
     references()
@@ -221,7 +223,7 @@ def inspect(elf_path, binary_path, map_path, *, can_heartbeat=False, cl57=False,
     commit = build[20:61].split(b'\0')[0].decode('ascii')
     profile = build[61:101].split(b'\0')[0].decode('ascii')
     require((magic,abi,hz,kib) == (0x54563442,1,16000000,1024) and dirty in (0,1) and
-            re.fullmatch('[0-9a-f]{40}',commit) and build[60] == 0 and profile == (CL57_60_PROFILE if cl57_60rpm else CL57_PROFILE if cl57 else CAN_PROFILE if can_heartbeat else PROFILE),
+            re.fullmatch('[0-9a-f]{40}',commit) and build[60] == 0 and profile == (CL57_90_PROFILE if cl57_90rpm else CL57_60_PROFILE if cl57_60rpm else CL57_PROFILE if cl57 else CAN_PROFILE if can_heartbeat else PROFILE),
             'embedded build identity')
     m = Path(map_path).read_text()
     for name, origin, length in [('FLASH',FLASH,1048576),('SRAM',SRAM,131072),('CCM',CCM,65536)]:
@@ -292,6 +294,7 @@ def main():
     p.add_argument('--can-heartbeat', action='store_true')
     p.add_argument('--cl57', action='store_true')
     p.add_argument('--cl57-60rpm', action='store_true')
+    p.add_argument('--cl57-90rpm', action='store_true')
     p.add_argument('--build',type=Path,help='also check compiler stack reports and BIN output allowlist')
     p.add_argument('--output',type=Path)
     a = p.parse_args()
@@ -301,7 +304,7 @@ def main():
             result = dict(status='PASS',profile=PROFILE,reference_only=True,device_access=False)
         else:
             require(a.elf and a.binary and a.mapfile,'ELF/BIN/map are all required')
-            result = inspect(a.elf,a.binary,a.mapfile,can_heartbeat=a.can_heartbeat,cl57=a.cl57,cl57_60rpm=a.cl57_60rpm)
+            result = inspect(a.elf,a.binary,a.mapfile,can_heartbeat=a.can_heartbeat,cl57=a.cl57,cl57_60rpm=a.cl57_60rpm,cl57_90rpm=a.cl57_90rpm)
             result['code_check'] = code_check(a.elf)
             if a.build:
                 result['build_check'] = build_check(a.build,can_heartbeat=a.can_heartbeat,cl57=a.cl57)

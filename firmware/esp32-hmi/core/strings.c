@@ -175,7 +175,8 @@ static const char *const ru[S_COUNT]={
  "Конец файла","Пустой файл","Просмотр  %u%%","...","... %lu","Только просмотр    /    0 байт",
  "X/Z · %lu","Строка %lu без участка X/Z · общий вид",
  "%u-%u / %u","%u-%u / %u+","%u из %u","%u из %u+",
- "2000 Гц","Стенд CL57 · C2 · 60 об/мин"};
+ "2000 Гц","Стенд CL57 · C2 · 60 об/мин",
+ "3000 Гц","Стенд CL57 · C3 · 90 об/мин"};
 const char *tr(const char *locale, string_id id) {
     (void)locale; /* Reserved locale interface: all missing locales fall back to RU. */
     return id>=0 && id<S_COUNT ? ru[id] : ru[S_FAULT];

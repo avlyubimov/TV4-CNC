@@ -41,7 +41,7 @@ static lv_obj_t *drive_key(string_id caption,uintptr_t action,int x,int y,int w,
 static void create_drive(lv_obj_t *root)
 {
     drive_panel=panel(root,89,56,705,347,0x14212b);
-    lv_obj_t *heading=label(drive_panel,tr(NULL,CL57_MAX_HZ==2000?S_CL57_TITLE60:S_CL57_TITLE),16,11,385);
+    lv_obj_t *heading=label(drive_panel,tr(NULL,CL57_C3?S_CL57_TITLE90:CL57_MAX_HZ==2000?S_CL57_TITLE60:S_CL57_TITLE),16,11,385);
     lv_obj_set_style_text_font(heading,&tv4_ru_20,0);
     drive_state=label(drive_panel,"",415,11,270);
     lv_obj_set_style_text_align(drive_state,LV_TEXT_ALIGN_RIGHT,0);
@@ -56,12 +56,17 @@ static void create_drive(lv_obj_t *root)
 
     drive_slider=lv_slider_create(drive_panel);
     lv_obj_set_pos(drive_slider,30,179);
-    lv_obj_set_size(drive_slider,CL57_MAX_HZ==2000?274:373,13);
+    lv_obj_set_size(drive_slider,CL57_C3?191:CL57_MAX_HZ==2000?274:373,13);
     lv_slider_set_range(drive_slider,CL57_MIN_HZ,CL57_MAX_HZ);
     lv_slider_set_value(drive_slider,drive_target,LV_ANIM_OFF);
     lv_obj_set_ext_click_area(drive_slider,15);
     lv_obj_add_event_cb(drive_slider,drive_frequency_event,LV_EVENT_VALUE_CHANGED,NULL);
-    if(CL57_MAX_HZ==2000) {
+    if(CL57_C3) {
+        drive_key(S_CL57_PRESET400,400,253,159,100,51,false);
+        drive_key(S_CL57_PRESET1000,1000,363,159,101,51,false);
+        drive_key(S_CL57_PRESET2000,2000,474,159,101,51,false);
+        drive_key(S_CL57_PRESET3000,3000,585,159,102,51,false);
+    } else if(CL57_MAX_HZ==2000) {
         drive_key(S_CL57_PRESET400,400,336,159,111,51,false);
         drive_key(S_CL57_PRESET1000,1000,455,159,111,51,false);
         drive_key(S_CL57_PRESET2000,2000,574,159,113,51,false);

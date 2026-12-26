@@ -58,6 +58,10 @@ config TV4_CL57_60RPM
     bool "Isolated C2 bench, 2000 Hz maximum, matching STM32 C2 required"
     depends on TV4_CL57_BENCH
     default n
+config TV4_CL57_90RPM
+    bool "Isolated C3 bench, 3000 Hz nominal maximum, matching STM32 C3 required"
+    depends on TV4_CL57_BENCH && !TV4_CL57_60RPM
+    default n
 config TV4_OTA_MEMORY_DIAGNOSTICS
     bool "Enable finite OTA memory phase tracing (explicit diagnostic build only)"
     depends on TV4_OTA_ENABLED

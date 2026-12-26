@@ -1263,15 +1263,26 @@ static void drive_preview(lv_obj_t *root)
     dashboard_update();
     check_dashboard_layout(root);
     save_frame("cl57-running");
-    if(CL57_MAX_HZ==2000) {
+    if(CL57_MAX_HZ>=2000) {
         press(root,S_CL57_PRESET2000);
         assert(requested_drive==CL57_KEEP && requested_hz==2000);
         drive_sample.hz=2000;
         lv_tick_inc(120);
         dashboard_update();check_dashboard_layout(root);
         assert(has_label(root,"Задание   2000 Гц   /   60,00 об/мин"));
-        save_frame("cl57-c2-60");
+        if(CL57_C3) {
+            press(root,S_CL57_PRESET3000);
+            assert(requested_drive==CL57_KEEP && requested_hz==3000);
+            drive_sample.hz=2994;
+            drive_sample.pulses=12000;
+            lv_tick_inc(120);
+            dashboard_update();check_dashboard_layout(root);
+            assert(has_label(root,"Задание   3000 Гц   /   90,00 об/мин"));
+            assert(has_label(root,"STEP   2994 Гц   /   89,82 об/мин   /   Вперёд"));
+            save_frame("cl57-c3-90");
+        } else save_frame("cl57-c2-60");
     } else assert(!find_button(root,tr(NULL,S_CL57_PRESET2000)));
+    if(!CL57_C3)assert(!find_button(root,tr(NULL,S_CL57_PRESET3000)));
     press(root,S_CL57_REVERSE);
     assert(requested_drive==CL57_REVERSE);
     press(root,S_CL57_BRAKE);

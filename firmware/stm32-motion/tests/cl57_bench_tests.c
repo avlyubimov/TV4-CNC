@@ -131,7 +131,7 @@ static void codec(void)
 {
     uint8_t bytes[8];
     cl57_command decoded;
-    for(unsigned hz=0;hz<2100;hz++) {
+    for(unsigned hz=0;hz<3100;hz++) {
         cl57_pack_command(bytes,(cl57_command){CL57_START,0x1234,(uint16_t)hz,0xff});
         assert(cl57_unpack_command(bytes,8,&decoded)==(hz>=100 && hz<=CL57_MAX_HZ));
     }
@@ -154,9 +154,36 @@ static void codec(void)
         assert(cl57_unpack_status(bytes,8,&parsed) && parsed.hz==hz && parsed.reverse==s.reverse);
         assert(parsed.timer && parsed.phase==CL57_RUN && parsed.pulses==s.pulses);
     }
-    cl57_pack_command(bytes,(cl57_command){CL57_START,0,400,1});
-    bytes[0]=CL57_VERSION==0xc1?0xc2:0xc1;
-    assert(!cl57_unpack_command(bytes,8,&decoded));
+    for(unsigned v=0xc1;v<=0xc3;v++) {
+        cl57_pack_command(bytes,(cl57_command){CL57_START,0,400,1});
+        bytes[0]=(uint8_t)v;
+        assert(cl57_unpack_command(bytes,8,&decoded)==(v==CL57_VERSION));
+    }
+    if(CL57_C3) {
+        for(unsigned phase=CL57_SYNC;phase<=CL57_FAULT;phase++) {
+            s=(cl57_status){.phase=(cl57_phase)phase,.reverse=true,.ticket=123,.pulses=0xffffffffu};
+            cl57_pack_status(bytes,&s);
+            assert(cl57_unpack_status(bytes,8,&parsed) && parsed.phase==s.phase && !parsed.timer &&
+                   parsed.reverse && parsed.ticket==123 && parsed.pulses==s.pulses);
+        }
+        s=(cl57_status){.phase=CL57_IDLE,.timer=true,.hz=3000};
+        cl57_pack_status(bytes,&s);
+        assert(!cl57_unpack_status(bytes,8,&parsed));
+        s.phase=CL57_BRAKING;
+        cl57_pack_status(bytes,&s);
+        assert(cl57_unpack_status(bytes,8,&parsed) && parsed.phase==CL57_BRAKING && parsed.hz==3000);
+        unsigned accepted=0;
+        for(unsigned word=0;word<=65535;word++) {
+            cl57_write16(bytes,(uint16_t)word);
+            if(!cl57_unpack_status(bytes,8,&parsed))continue;
+            assert(parsed.timer==(parsed.hz!=0) && parsed.hz<=CL57_MAX_HZ);
+            assert(parsed.phase<=CL57_FAULT);
+            cl57_pack_status(bytes,&parsed);
+            assert(cl57_read16(bytes)==word);
+            accepted++;
+        }
+        assert(accepted==2u*(CL57_FAULT+1u)+4u*(CL57_MAX_HZ-CL57_MIN_HZ+1u));
+    }
     cl57_pack_status(bytes,&s);
     /* Reject a running timer without a rate, or an out-of-range rate.
      * At 2000 Hz bit 10 used to alias the timer bit in the C1 layout. */
@@ -187,8 +214,8 @@ int main(void)
     assert(timer[0x20/4]==3 && irq==(1u<<30) && !(timer[0]&1u));
     assert(can[0x240/4]==((uint32_t)CL57_REQUEST_ID<<21));
     assert(can[0x244/4]==0xffe00006u);
-    assert(CL57_REQUEST_ID==(CL57_MAX_HZ==2000?0x6e3:0x6e1));
-    assert(CL57_STATUS_ID==(CL57_MAX_HZ==2000?0x6e4:0x6e2));
+    assert(CL57_REQUEST_ID==(CL57_C3?0x6e7:CL57_MAX_HZ==2000?0x6e3:0x6e1));
+    assert(CL57_STATUS_ID==(CL57_C3?0x6e8:CL57_MAX_HZ==2000?0x6e4:0x6e2));
     poll_at(1);
     assert(cl57_diagnostics.phase==CL57_SYNC && !cl57_diagnostics.timer);
     send_op(CL57_STOP,400);
@@ -202,12 +229,40 @@ int main(void)
     assert(cl57_diagnostics.hz==400);
     track(720,1000);
     assert(timer[0x2c/4]==999 && timer[0x34/4]==980 && cl57_diagnostics.hz==1000);
-    if(CL57_MAX_HZ==2000) {
+    if(CL57_MAX_HZ>=2000) {
         track(1100,2000);
         assert(timer[0x2c/4]==499 && timer[0x34/4]==480 && cl57_diagnostics.hz==2000);
         unsigned at_speed=edges;
         track(1000,2000);
         assert(edges-at_speed==2000);
+    }
+    if(CL57_C3) {
+        track(1100,3000);
+        assert(timer[0x2c/4]==333 && timer[0x34/4]==314 && cl57_diagnostics.hz==2994);
+        unsigned at_speed=edges;
+        track(334,3000);
+        assert(edges-at_speed==1000);
+        send_op(CL57_BRAKE,3000);
+        track(3000,3000);
+        assert(!cl57_diagnostics.timer && cl57_diagnostics.phase==CL57_IDLE);
+        unsigned after_brake=edges;
+        track(400,3000);
+        assert(edges==after_brake && !cl57_diagnostics.timer);
+        send_op(CL57_ARM,3000);
+        send_op(CL57_START,3000);
+        track(3050,3000);
+        assert(cl57_diagnostics.hz==2994);
+        send_op(CL57_STOP,3000);
+        if(timer[0]&1u)update_edge();
+        poll_at(now+1);
+        assert(!cl57_diagnostics.timer && !cl57_diagnostics.hz);
+        unsigned after_stop=edges;
+        track(400,3000);
+        assert(edges==after_stop && cl57_diagnostics.phase==CL57_IDLE);
+        send_op(CL57_ARM,3000);
+        send_op(CL57_START,3000);
+        track(3050,3000);
+        assert(cl57_diagnostics.hz==2994);
     }
     send_op(CL57_REVERSE,CL57_MAX_HZ);
     assert(!cl57_diagnostics.reverse && cl57_diagnostics.phase==CL57_BRAKING);
@@ -220,7 +275,7 @@ int main(void)
     send_op(CL57_ARM,400);
     send_op(CL57_START,400);
     track(CL57_MAX_HZ+100u,CL57_MAX_HZ);
-    assert(cl57_diagnostics.hz==CL57_MAX_HZ);
+    assert(cl57_diagnostics.hz==(CL57_C3?2994:CL57_MAX_HZ));
     for(unsigned i=0;i<CL57_LEASE_MS;i++)poll_at(now+1);
     assert(!cl57_diagnostics.timer && cl57_diagnostics.phase==CL57_SYNC);
     send_op(CL57_KEEP,400);
