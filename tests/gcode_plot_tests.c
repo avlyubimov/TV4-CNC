@@ -117,6 +117,14 @@ int main(void) {
     plot = read_text("G2 X1 Z2 R3\n");
     assert(plot.status == GCODE_PLOT_UNSUPPORTED && plot.line == 1 && plot.count == 0);
 
+    plot=read_text("G0 X2 Z0\r\n; comment\r\n\r\nG81 X2 Z-4 R2");
+    assert(plot.status==GCODE_PLOT_UNSUPPORTED && plot.line==4 && plot.count==0);
+    assert(plot.line_offset==strlen("G0 X2 Z0\r\n; comment\r\n\r\n"));
+    assert(!strcmp(plot.excerpt,"G81 X2 Z-4 R2"));
+    plot=read_text("G0 X2 Z0\rG1 X4\rG3 X42 Z-1 I0 K0");
+    assert(plot.status==GCODE_PLOT_INVALID && plot.line==3 && plot.line_offset==strlen("G0 X2 Z0\rG1 X4\r"));
+    plot=read_text("G1 Z-");
+    assert(plot.status==GCODE_PLOT_INVALID && plot.line==1 && plot.line_offset==0);
     FILE *file = tmpfile();
     assert(file);
     fputs("G0 X0 Z0\nG91 G1\n", file);

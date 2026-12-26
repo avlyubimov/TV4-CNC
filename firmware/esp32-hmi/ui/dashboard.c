@@ -65,7 +65,9 @@ enum { PROGRAM_FILES_BACK = PROGRAM_LIST_CAPACITY + 1, PROGRAM_FILES_NEXT,
 enum { PROGRAM_HISTORY = 16 };
 static lv_obj_t *program_panel,*program_refresh,*program_status_text,*program_title;
 static lv_obj_t *program_show_plot,*program_text_panel,*program_graph_panel,*program_graph_title,*program_graph;
-static bool program_showing_plot;
+static bool program_showing_plot,program_at_source;
+static lv_obj_t *program_graph_legend,*program_problem_panel,*program_problem_line,*program_problem_hint;
+static program_cursor program_issue;
 enum { PLOT_WIDTH = 399, PLOT_HEIGHT = 159, PLOT_MARGIN = 20 };
 static struct { lv_point_precise_t pixel; gcode_plot_point source; } program_plot_points[GCODE_PLOT_POINTS];
 /* Zero is the overview. Other selections are the last point of a block. */
@@ -76,6 +78,12 @@ static unsigned program_block_start(void) {
         --start;
     return start;
 }
+static program_cursor plot_source_cursor(void) {
+    if(!program_selected)return program_issue;
+    const gcode_plot_point *target=&program_plot_points[program_selected].source;
+    return (program_cursor){.offset=target->offset,.line=target->line};
+}
+
 static lv_obj_t *program_buttons[PROGRAM_LIST_CAPACITY],*program_lines[PROGRAM_ROWS],*program_numbers[PROGRAM_ROWS];
 static lv_obj_t *program_pagers[PROGRAM_TEXT_NEXT-PROGRAM_FILES_BACK+1];
 static lv_obj_t *program_parent,*program_location;
@@ -810,10 +818,33 @@ static void scale_program_plot(const gcode_plot *plot) {
     }
 }
 
+static void show_program_target(void);
+
 static void show_program_plot(const gcode_plot *plot) {
     program_plot_visibility(true);
     lv_label_set_text(program_graph_title,program_name);
     scale_program_plot(plot);
+    program_issue=(program_cursor){0};
+    lv_obj_update_flag(program_graph,LV_OBJ_FLAG_HIDDEN,!program_plot_count);
+    lv_obj_update_flag(program_graph_legend,LV_OBJ_FLAG_HIDDEN,!program_plot_count);
+    lv_obj_update_flag(program_problem_panel,LV_OBJ_FLAG_HIDDEN,program_plot_count>0);
+    lv_label_set_text_static(program_problem_line,"");
+    lv_label_set_text_static(program_problem_hint,"");
+    if(plot->line && plot->line_offset<program_stamp.size &&
+       (plot->status==GCODE_PLOT_LIMIT || plot->status==GCODE_PLOT_INVALID ||
+        plot->status==GCODE_PLOT_UNSUPPORTED)) {
+        program_issue=(program_cursor){.offset=plot->line_offset,.line=plot->line};
+        lv_label_set_text(program_problem_line,plot->excerpt);
+        lv_label_set_text_fmt(program_problem_hint,tr(NULL,S_PLOT_HELP),plot->line);
+    } else if(program_at_source && plot->status==GCODE_PLOT_OK) {
+        /* Rebuild from the freshly checked file. Choose the final arc endpoint. */
+        for(unsigned i=1;i<program_plot_count;i++) {
+            const gcode_plot_point *source=&program_plot_points[i].source;
+            if(source->line==program_first.line && source->offset==program_first.offset)
+                program_selected=i;
+        }
+        if(program_selected)show_program_target();
+    }
     lv_obj_invalidate(program_graph);
     switch(plot->status) {
     case GCODE_PLOT_OK:
@@ -844,6 +875,10 @@ static void select_program_block(bool next) {
         if(!program_selected)return;
         program_selected=program_block_start()-1;
     }
+    show_program_target();
+}
+
+static void show_program_target(void) {
     if(!program_selected)lv_label_set_text(program_graph_title,program_name);
     else {
         const gcode_plot_point *target=&program_plot_points[program_selected].source;
@@ -878,14 +913,17 @@ static void program_controls(void) {
     const unsigned base=PROGRAM_TEXT_FIRST-PROGRAM_FILES_BACK;
     const string_id text_keys[]={S_PROGRAM_TEXT_FIRST,S_PROGRAM_TEXT_BACK,S_PROGRAM_TEXT_NEXT};
     const string_id graph_keys[]={S_PLOT_PREVIOUS,S_PLOT_SOURCE,S_PLOT_NEXT};
+    program_cursor source=plot_source_cursor();
     if(program_showing_plot) {
-        enabled[base]=enabled[base+1]=program_selected!=0;
+        enabled[base]=program_selected!=0;
+        enabled[base+1]=source.line!=0;
         enabled[base+2]=program_selected+1<program_plot_count;
     }
     for(unsigned i=0;i<3;i++) {
         lv_obj_t *caption=lv_obj_get_child(program_pagers[base+i],0);
-        if(program_showing_plot && i==1 && program_selected)
-            lv_label_set_text_fmt(caption,tr(NULL,S_PLOT_LINE),(unsigned)program_plot_points[program_selected].source.line);
+        if(program_showing_plot && i==1 && source.line)
+            lv_label_set_text_fmt(caption,tr(NULL,S_PLOT_LINE),
+                                  (unsigned)source.line);
         else lv_label_set_text_static(caption,tr(NULL,program_showing_plot?graph_keys[i]:text_keys[i]));
     }
     for(unsigned i=0;i<sizeof(enabled)/sizeof(*enabled);i++)
@@ -958,7 +996,16 @@ static void create_program_view(lv_obj_t *root) {
     lv_obj_add_event_cb(program_graph,draw_program_plot,LV_EVENT_DRAW_MAIN_END,NULL);
     muted(label(program_graph,"X",8,6,18));
     muted(label(program_graph,"Z",375,134,18));
-    muted(label(program_graph_panel,tr(NULL,S_PROGRAM_PLOT_LEGEND),12,196,400));
+    program_graph_legend=label(program_graph_panel,tr(NULL,S_PROGRAM_PLOT_LEGEND),12,196,400);
+    muted(program_graph_legend);
+    program_problem_panel=panel(program_graph_panel,12,29,PLOT_WIDTH,185,0x07131e);
+    lv_obj_t *problem=label(program_problem_panel,tr(NULL,S_PLOT_NO_GRAPH),16,22,365);
+    lv_obj_set_style_text_font(problem,&tv4_ru_20,0);
+    program_problem_line=label(program_problem_panel,"",16,68,365);
+    lv_label_set_long_mode(program_problem_line,LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_color(program_problem_line,lv_color_hex(0xffc155),0);
+    program_problem_hint=label(program_problem_panel,"",16,121,365);
+    muted(program_problem_hint);
     program_plot_visibility(false);
 
     const string_id pager_labels[]={S_PROGRAM_FILES_BACK,S_PROGRAM_FILES_NEXT,S_PROGRAM_TEXT_FIRST,
@@ -976,6 +1023,8 @@ static void create_program_view(lv_obj_t *root) {
 }
 
 static void clear_program_preview(void) {
+    program_at_source=false;
+    program_issue=(program_cursor){0};
     program_name[0]='\0';
     program_first=(program_cursor){0};
     program_history_count=0;
@@ -995,6 +1044,7 @@ static void show_program_details(void) {
 
 static void program_show_page(const program_result *result) {
     program_plot_visibility(false);
+    program_at_source=pending_program_action==PROGRAM_SOURCE;
     if(pending_program_action==PROGRAM_TEXT_NEXT ||
        (pending_program_action==PROGRAM_SOURCE && program_first.offset!=result->preview.first.offset)) {
         if(program_history_count==PROGRAM_HISTORY) {
@@ -1012,7 +1062,7 @@ static void program_show_page(const program_result *result) {
     program_text_next=result->preview.more;
     lv_label_set_text(program_title,program_name);
     for(unsigned i=0;i<PROGRAM_ROWS;i++) {
-        bool selected=pending_program_action==PROGRAM_SOURCE && i==0;
+        bool selected=program_at_source && i==0;
         lv_obj_set_style_text_color(program_numbers[i],lv_color_hex(selected?0xffc155:0xc1d6e8),0);
         lv_obj_set_style_text_color(program_lines[i],lv_color_hex(selected?0xffc155:0xffffff),0);
         if(i<result->preview.count) {
@@ -1045,12 +1095,12 @@ static bool program_page_request(unsigned action, program_request *request) {
         memcpy(request->name,program_name,sizeof(request->name));
         request->stamp=program_stamp;
     } else if(action==PROGRAM_SOURCE) {
-        if(!program_showing_plot || !program_selected || !program_name[0])return false;
-        const gcode_plot_point *point=&program_plot_points[program_selected].source;
+        if(!program_showing_plot || !program_name[0])return false;
+        request->cursor=plot_source_cursor();
+        if(!request->cursor.line)return false;
         request->kind=PROGRAM_PREVIEW;
         memcpy(request->name,program_name,sizeof(request->name));
         request->stamp=program_stamp;
-        request->cursor=(program_cursor){.offset=point->offset,.line=point->line};
     } else if(action>=PROGRAM_TEXT_FIRST) {
         if(program_showing_plot)return false;
         if((action==PROGRAM_TEXT_FIRST && !program_first.offset) ||

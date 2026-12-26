@@ -159,7 +159,8 @@ static const char *const ru[S_COUNT]={
  "microSD %lu,%lu ГБ    /    Показана часть каталога · предел 256 записей",
  "Только просмотр    /    %lu байт    /    Со строки %lu",
  "Пред. ход","К строке","След. ход","К строке %u",
- "G%u    X (радиус) %s    Z %s мм"};
+ "G%u    X (радиус) %s    Z %s мм",
+ "Откройте строку %u для проверки текста", "График не построен"};
 const char *tr(const char *locale, string_id id) {
     (void)locale; /* Reserved locale interface: all missing locales fall back to RU. */
     return id>=0 && id<S_COUNT ? ru[id] : ru[S_FAULT];

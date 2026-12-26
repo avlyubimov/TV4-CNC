@@ -287,12 +287,23 @@ void gcode_plot_read(FILE *file, gcode_plot *plot) {
             plot->points[i].line = (uint16_t)plot->line;
             plot->points[i].motion = (uint8_t)(state.motion - MOTION_RAPID);
         }
-        start = bytes;
         if (plot->status != GCODE_PLOT_OK || block.stop || ch == EOF) break;
+        start = bytes;
         plot->line++;
         length = 0;
         skip_lf = ch == '\r';
     }
     if (plot->status == GCODE_PLOT_OK && plot->count < 2) plot->status = GCODE_PLOT_EMPTY;
-    if (plot->status != GCODE_PLOT_OK) plot->count = 0;
+    if (plot->status != GCODE_PLOT_OK) {
+        plot->count = 0;
+        plot->line_offset = start;
+        if(plot->status!=GCODE_PLOT_EMPTY && plot->status!=GCODE_PLOT_IO) {
+            unsigned n=length<sizeof(plot->excerpt)?length:sizeof(plot->excerpt)-1;
+            for(unsigned i=0;i<n;i++) {
+                unsigned char c=(unsigned char)buffer[i];
+                plot->excerpt[i]=(c>=32 && c<127)?(char)c:c=='\t'?' ':'?';
+            }
+            plot->excerpt[n]='\0';
+        }
+    }
 }

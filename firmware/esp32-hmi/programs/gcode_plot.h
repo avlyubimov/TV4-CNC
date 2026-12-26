@@ -20,6 +20,8 @@ typedef struct {
 typedef struct {
     gcode_plot_status status;
     unsigned line, count;
+    uint32_t line_offset; /* Start of the diagnostic line, including CRLF handling. */
+    char excerpt[40]; /* Short display-only context from a rejected line. */
     gcode_plot_point points[GCODE_PLOT_POINTS];
 } gcode_plot;
 
