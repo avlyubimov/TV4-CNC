@@ -88,7 +88,7 @@ static program_cursor plot_source_cursor(void) {
 
 static lv_obj_t *program_buttons[PROGRAM_LIST_CAPACITY],*program_lines[PROGRAM_ROWS],*program_numbers[PROGRAM_ROWS];
 static lv_obj_t *program_pagers[PROGRAM_TEXT_NEXT-PROGRAM_FILES_BACK+1];
-static lv_obj_t *program_parent,*program_location;
+static lv_obj_t *program_parent,*program_location,*program_range;
 static program_item program_items[PROGRAM_LIST_CAPACITY];
 static char program_directory[PROGRAM_DIRECTORY_SIZE],pending_program_directory[PROGRAM_DIRECTORY_SIZE];
 static char program_name[PROGRAM_NAME_SIZE];
@@ -1037,6 +1037,7 @@ static void program_controls(void) {
             lv_label_set_text_fmt(caption,tr(NULL,S_TEXT_PICKED),(unsigned long)program_source_line);
         else lv_label_set_text_static(caption,tr(NULL,S_PROGRAM_PLOT));
     }
+    if(!program_count)lv_label_set_text_static(program_range,"");
     lv_obj_set_state(program_find,LV_STATE_DISABLED,program_busy || !program_name[0] || !program_stamp.size);
     lv_obj_set_state(program_filter_button,LV_STATE_DISABLED,program_busy || !program_available);
     lv_obj_set_state(program_filter_button,LV_STATE_CHECKED,program_filter[0]!=0);
@@ -1210,6 +1211,9 @@ static void create_program_view(lv_obj_t *root) {
     program_location=label(list,tr(NULL,S_PROGRAM_CARD_ROOT),9,5,224);
     lv_label_set_long_mode(program_location,LV_LABEL_LONG_DOT);
     muted(program_location);
+    program_range=label(list,"",121,5,111);
+    lv_obj_set_style_text_align(program_range,LV_TEXT_ALIGN_RIGHT,0);
+    lv_obj_set_style_text_color(program_range,lv_color_hex(0x73e1ff),0);
     for(unsigned i=0;i<PROGRAM_LIST_CAPACITY;i++) {
         lv_obj_t *row=button(list,S_EMPTY,-1,7,27+47*(int)i,228,44,false);
         lv_obj_add_flag(row,LV_OBJ_FLAG_CLICKABLE);
@@ -1436,6 +1440,16 @@ static void update_program_view(void) {
                 else lv_label_set_text_static(program_location,tr(NULL,S_PROGRAM_CARD_ROOT));
             }
             program_count=result.list.count;
+            unsigned total=result.list.folders+result.list.programs;
+            bool multi=program_count && total>PROGRAM_LIST_CAPACITY;
+            lv_obj_set_width(program_location,multi?110:224);
+            if(multi && program_count==1)
+                lv_label_set_text_fmt(program_range,tr(NULL,result.list.truncated?S_RANGE_ONE_LIMIT:S_RANGE_ONE),
+                                      result.list.skipped+1,total);
+            else if(multi)
+                lv_label_set_text_fmt(program_range,tr(NULL,result.list.truncated?S_RANGE_LIMIT:S_RANGE),
+                                      result.list.skipped+1,result.list.skipped+program_count,total);
+            else lv_label_set_text_static(program_range,"");
             program_list_previous=result.list.previous;
             program_list_next=result.list.next;
             memcpy(program_items,result.list.items,sizeof(program_items));

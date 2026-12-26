@@ -54,7 +54,7 @@ typedef struct {
         struct {
             unsigned count;
             /* Counts across all pages of this directory, within DIR_ENTRY_LIMIT. */
-            unsigned folders, programs;
+            unsigned folders, programs, skipped; /* Matching entries before the displayed page. */
             uint64_t card_bytes; /* Physical capacity from CSD, zero when unavailable. */
             bool previous, next, truncated;
             program_item items[PROGRAM_LIST_CAPACITY];

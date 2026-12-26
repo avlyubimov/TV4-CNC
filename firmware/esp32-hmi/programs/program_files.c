@@ -201,10 +201,18 @@ static program_status list_files(const char *directory, const program_request *r
             ++result->list.programs;
         if (anchored) {
             int order = compare_items(entry->d_name, folder, request->name, request->anchor_directory);
-            if (request->before && order >= 0) { result->list.next = true; continue; }
-            if (!request->before && order <= 0) { result->list.previous = true; continue; }
+            if (request->before ? order >= 0 : order <= 0) {
+                result->list.skipped++;
+                if (request->before) result->list.next = true;
+                else result->list.previous = true;
+                continue;
+            }
         }
         keep_item(result, entry->d_name, folder, request->before);
+    }
+    if (request->before) {
+        unsigned total = result->list.folders + result->list.programs;
+        result->list.skipped = total - result->list.skipped - result->list.count;
     }
     if (closedir(dir) != 0)
         status = PROGRAM_READ_ERROR;

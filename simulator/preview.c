@@ -866,9 +866,12 @@ static void program_view_preview(lv_obj_t *root) {
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_FILES_BACK)),LV_STATE_DISABLED));
     press(root,S_PROGRAM_FILES_NEXT);dashboard_update();check_dashboard_layout(root);
     assert(find_button(root,"FILE_4.NC") && !find_button(root,"FILE_0.NC"));
+    assert(has_label(root,"5 из 5"));
+    save_frame("sd-list-final");
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_FILES_NEXT)),LV_STATE_DISABLED));
     press(root,S_PROGRAM_FILES_BACK);dashboard_update();check_dashboard_layout(root);
     assert(find_button(root,"FILE_0.NC") && find_button(root,"FILE_3.NC"));
+    assert(has_label(root,"1-4 / 5"));
     char jobs[96],axle[128],part[160],folder_alias[128];
     snprintf(jobs,sizeof(jobs),"%s/Проекты",directory);
     snprintf(axle,sizeof(axle),"%s/Валы",jobs);
@@ -898,6 +901,7 @@ static void program_view_preview(lv_obj_t *root) {
     assert(find_button(root,"/ Проекты") && find_button(root,"FILE_2.NC") && !find_button(root,"FILE_3.NC"));
     press(root,S_PROGRAM_FILES_NEXT);dashboard_update();
     assert(find_button(root,"FILE_3.NC") && find_button(root,"FILE_4.NC") && !find_button(root,"/ Проекты"));
+    assert(has_label(root,"5-6 / 6"));
     press(root,S_PROGRAM_FILES_BACK);dashboard_update();
     assert(find_button(root,"/ Проекты") && find_button(root,"FILE_2.NC"));
 
@@ -912,6 +916,8 @@ static void program_view_preview(lv_obj_t *root) {
     assert(has_label(root,tr(NULL,S_PROGRAM_FILES)));
     press(root,S_PROGRAM_FILES_NEXT);dashboard_update();
     assert(has_label(root,"Фильтр · FILE_") && find_button(root,"FILE_4.NC") && !find_button(root,"FILE_3.NC"));
+    assert(has_label(root,"5 из 5"));
+    save_frame("sd-list-filter-page");
     press(root,S_PROGRAM_FILES_BACK);dashboard_update();check_dashboard_layout(root);
     assert(find_button(root,"FILE_0.NC") && find_button(root,"FILE_3.NC"));
     press(root,S_FILE_SEARCH);press(root,S_CLEAR);file_key(root,"X");press(root,S_CANCEL);
@@ -975,8 +981,13 @@ static void program_view_preview(lv_obj_t *root) {
     page=(program_request){.kind=PROGRAM_LIST,.name="FILE_4.NC"};
     program_read_files(directory,&page,&report);
     assert(report.status==PROGRAM_OK && report.list.count==4 && report.list.previous);
-    program_request filter={.kind=PROGRAM_LIST,.filter="ЁЛК"};
+    assert(report.list.skipped==5);
     program_result hits;
+    page=(program_request){.kind=PROGRAM_LIST,.name="ёлка.TAP",.before=true};
+    program_read_files(directory,&page,&hits);
+    assert(hits.status==PROGRAM_OK && hits.list.count==4 && hits.list.skipped==3);
+    assert(hits.list.previous && hits.list.next);
+    program_request filter={.kind=PROGRAM_LIST,.filter="ЁЛК"};
     program_read_files(directory,&filter,&hits);
     assert(hits.status==PROGRAM_OK && hits.list.count==1 && !strcmp(hits.list.items[0].name,"ёлка.TAP"));
     strcpy(filter.filter,"елк");program_read_files(directory,&filter,&hits);
