@@ -302,6 +302,7 @@ static program_status read_preview(FILE *file, program_cursor cursor, program_re
 {
     if (fseek(file, (long)cursor.offset, SEEK_SET) != 0) return PROGRAM_READ_ERROR;
     result->preview.first = cursor;
+    bool wrapped = false;
     for (unsigned row = 0; row < PROGRAM_ROWS; row++) {
         int c = fgetc(file);
         if (c == EOF) break;
@@ -331,6 +332,7 @@ static program_status read_preview(FILE *file, program_cursor cursor, program_re
         }
         *text = '\0';
         result->preview.count++;
+        wrapped = c != EOF && c != '\r' && c != '\n';
         if (c == '\r') {
             c = fgetc(file);
             if (c != EOF && c != '\n' && ungetc(c, file) == EOF) return PROGRAM_READ_ERROR;
@@ -340,7 +342,7 @@ static program_status read_preview(FILE *file, program_cursor cursor, program_re
     }
     long offset = ftell(file);
     if (offset < 0 || offset > INT32_MAX) return PROGRAM_READ_ERROR;
-    result->preview.next = (program_cursor){.offset = (uint32_t)offset, .line = cursor.line};
+    result->preview.next = (program_cursor){.offset = (uint32_t)offset, .line = cursor.line, .continuation = wrapped};
     result->preview.more = fgetc(file) != EOF;
     return ferror(file) ? PROGRAM_READ_ERROR : PROGRAM_OK;
 }

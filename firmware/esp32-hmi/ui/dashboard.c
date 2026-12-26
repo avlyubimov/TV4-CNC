@@ -63,7 +63,7 @@ static profile_outline parts_outline;
 enum { PROGRAM_FILES_BACK = PROGRAM_LIST_CAPACITY + 1, PROGRAM_FILES_NEXT,
        PROGRAM_TEXT_FIRST, PROGRAM_TEXT_BACK, PROGRAM_TEXT_NEXT, PROGRAM_TOGGLE_PLOT, PROGRAM_PARENT, PROGRAM_SOURCE, PROGRAM_FIND, PROGRAM_OPEN_LINE, PROGRAM_PICK, PROGRAM_SEARCH, PROGRAM_MATCH };
 enum { PROGRAM_HISTORY = 16 };
-static lv_obj_t *program_panel,*program_refresh,*program_status_text,*program_title;
+static lv_obj_t *program_panel,*program_refresh,*program_status_text,*program_title,*program_progress;
 static lv_obj_t *program_show_plot,*program_text_panel,*program_graph_panel,*program_graph_title,*program_graph;
 static bool program_showing_plot,program_at_source;
 static lv_obj_t *program_graph_legend,*program_problem_panel,*program_problem_title,*program_problem_line,*program_problem_hint;
@@ -1004,7 +1004,7 @@ static void program_caption(lv_obj_t *caption,const program_item *item) {
 }
 
 static void program_controls(void) {
-    lv_obj_set_state(program_find,LV_STATE_DISABLED,program_busy || !program_name[0]);
+    lv_obj_set_state(program_find,LV_STATE_DISABLED,program_busy || !program_name[0] || !program_stamp.size);
     lv_obj_set_state(program_filter_button,LV_STATE_DISABLED,program_busy || !program_available);
     lv_obj_set_state(program_filter_button,LV_STATE_CHECKED,program_filter[0]!=0);
     lv_label_set_text_static(lv_obj_get_child(program_refresh,0),
@@ -1023,7 +1023,7 @@ static void program_controls(void) {
     }
     lv_obj_set_state(program_refresh,LV_STATE_DISABLED,program_busy);
     lv_obj_set_state(program_parent,LV_STATE_DISABLED,program_busy || !program_directory[0]);
-    lv_obj_set_state(program_show_plot,LV_STATE_DISABLED,program_busy || !program_name[0]);
+    lv_obj_set_state(program_show_plot,LV_STATE_DISABLED,program_busy || !program_name[0] || !program_stamp.size);
     bool enabled[]={program_count && program_list_previous,program_count && program_list_next,
                     program_first.offset!=0,program_history_count!=0,program_text_next};
     const unsigned base=PROGRAM_TEXT_FIRST-PROGRAM_FILES_BACK;
@@ -1192,8 +1192,11 @@ static void create_program_view(lv_obj_t *root) {
 
     lv_obj_t *text=panel(program_panel,266,69,423,221,0x121f28);
     program_text_panel=text;
-    program_title=label(text,tr(NULL,S_PROGRAM_PREVIEW),12,9,398);
+    program_title=label(text,tr(NULL,S_PROGRAM_PREVIEW),12,9,260);
     lv_label_set_long_mode(program_title,LV_LABEL_LONG_DOT);
+    program_progress=label(text,"",274,9,135);
+    lv_obj_set_style_text_align(program_progress,LV_TEXT_ALIGN_RIGHT,0);
+    lv_obj_set_style_text_color(program_progress,lv_color_hex(0x73e1ff),0);
     for(unsigned i=0;i<PROGRAM_ROWS;i++) {
         int y=31+18*(int)i;
         program_numbers[i]=label(text,"",9,y,70);
@@ -1246,6 +1249,7 @@ static void clear_program_preview(void) {
     program_text_next=false;
     program_plot_visibility(false);
     lv_label_set_text_static(program_title,tr(NULL,S_PROGRAM_PREVIEW));
+    lv_label_set_text_static(program_progress,"");
     for(unsigned i=0;i<PROGRAM_ROWS;i++) {
         lv_label_set_text_static(program_numbers[i],"");
         lv_label_set_text_static(program_lines[i],"");
@@ -1253,6 +1257,10 @@ static void clear_program_preview(void) {
 }
 
 static void show_program_details(void) {
+    if(!program_stamp.size) {
+        lv_label_set_text_static(program_status_text,tr(NULL,S_ZERO_BYTES));
+        return;
+    }
     lv_label_set_text_fmt(program_status_text,tr(NULL,S_PROGRAM_BYTES),
                           (unsigned long)program_stamp.size,(unsigned long)program_first.line);
 }
@@ -1276,12 +1284,24 @@ static void program_show_page(const program_result *result) {
     program_next=result->preview.next;
     program_text_next=result->preview.more;
     lv_label_set_text(program_title,program_name);
+    /* End of the displayed page, not the file position after read-ahead. */
+    if(!program_stamp.size)lv_label_set_text_static(program_progress,tr(NULL,S_PAGE_EMPTY));
+    else if(!program_text_next)lv_label_set_text_static(program_progress,tr(NULL,S_PAGE_END));
+    else {
+        unsigned percent=(unsigned)((uint64_t)program_next.offset*100u/program_stamp.size);
+        lv_label_set_text_fmt(program_progress,tr(NULL,S_PAGE_PROGRESS),percent);
+    }
     for(unsigned i=0;i<PROGRAM_ROWS;i++) {
-        bool selected=program_at_source && i==0;
+        bool selected=program_at_source && i<result->preview.count &&
+                      result->preview.line[i]==program_first.line;
         lv_obj_set_style_text_color(program_numbers[i],lv_color_hex(selected?0xffc155:0xc1d6e8),0);
         lv_obj_set_style_text_color(program_lines[i],lv_color_hex(selected?0xffc155:0xffffff),0);
         if(i<result->preview.count) {
-            lv_label_set_text_fmt(program_numbers[i],"%lu",(unsigned long)result->preview.line[i]);
+            if(i && result->preview.line[i]==result->preview.line[i-1])
+                lv_label_set_text_static(program_numbers[i],tr(NULL,S_ROW_WRAP));
+            else if(!i && program_first.continuation)
+                lv_label_set_text_fmt(program_numbers[i],tr(NULL,S_PAGE_WRAP),(unsigned long)program_first.line);
+            else lv_label_set_text_fmt(program_numbers[i],"%lu",(unsigned long)result->preview.line[i]);
             lv_label_set_text(program_lines[i],result->preview.rows[i]);
         } else {
             lv_label_set_text_static(program_numbers[i],"");

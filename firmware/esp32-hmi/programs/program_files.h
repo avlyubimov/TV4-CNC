@@ -21,6 +21,7 @@ typedef enum {
 typedef struct {
     uint32_t offset;
     uint32_t line;
+    bool continuation; /* Page starts inside a wrapped physical line. */
 } program_cursor;
 typedef struct {
     uint32_t size;
