@@ -656,6 +656,10 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_LINE_SEEK);press_text(root,"1");press(root,S_LINE_OPEN);dashboard_update();
     check_dashboard_layout(root);
     save_frame("sd-wrapped-selected");
+    touch_plot(root,475,254);
+    assert(find_button(root,tr(NULL,S_PROGRAM_PLOT)));
+    touch_plot(root,479,254);
+    assert(find_button(root,"X/Z · 1"));
     press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"TAIL") && has_label(root,"NEXT") && has_label(root,"END"));
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_TEXT_NEXT)),LV_STATE_DISABLED));
@@ -705,6 +709,21 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_PROGRAM_SCAN);dashboard_update();
     press_text(root,"TV4TEST.NC");dashboard_update();
     assert(has_label(root,"(TV4 - PREVIEW ONLY)"));
+    touch_plot(root,482,237);
+    assert(find_button(root,"X/Z · 5"));
+    save_frame("sd-touch-source");
+    press_text(root,"X/Z · 5");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"К строке 5") && has_label(root,"G1    X (радиус) 25,000    Z -30,000 мм"));
+    press(root,S_PROGRAM_BACK_TO_TEXT);
+    touch_plot(root,431,237);
+    assert(find_button(root,tr(NULL,S_PROGRAM_PLOT)));
+    touch_plot(root,491,164);
+    assert(find_button(root,"X/Z · 1"));
+    press_text(root,"X/Z · 1");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Строка 1 без участка X/Z · общий вид") && has_label(root,tr(NULL,S_PLOT_SOURCE)));
+    save_frame("sd-touch-comment");
+    press(root,S_PROGRAM_BACK_TO_TEXT);
+    touch_plot(root,482,164);
     press(root,S_PROGRAM_PLOT);dashboard_update();
     press(root,S_PLOT_NEXT);
     assert(has_label(root,"К строке 4"));
@@ -721,7 +740,7 @@ static void program_view_preview(lv_obj_t *root) {
     press_text(root,"К строке 5");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"G1 X50 Z-30") && has_label(root,"(MICROSD READ OK)"));
     save_frame("tv4test-source");
-    press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
+    press_text(root,"X/Z · 5");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"К строке 5") && has_label(root,"G1    X (радиус) 25,000    Z -30,000 мм"));
     press(root,S_PLOT_NEXT);
     assert(has_label(root,"К строке 6"));
@@ -731,6 +750,14 @@ static void program_view_preview(lv_obj_t *root) {
     assert(has_label(root,"G0 X66") && !has_label(root,"G1 X50 Z-30"));
     press(root,S_PROGRAM_TEXT_BACK);dashboard_update();
     assert(has_label(root,"G1 X50 Z-30"));
+    touch_plot(root,484,324);
+    assert(find_button(root,tr(NULL,S_PROGRAM_PLOT)));
+    touch_plot(root,483,181);
+    assert(find_button(root,"X/Z · 6"));
+    file=fopen(demo,"ab");assert(file && fputs("; changed\n",file)>=0 && !fclose(file));
+    press_text(root,"X/Z · 6");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)) && !has_label(root,"G1 X50 Z-30"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_PLOT)),LV_STATE_DISABLED));
     assert(unlink(demo)==0);
 
     /* Seek the final byte of the allowed scan, then stop before a later row.
