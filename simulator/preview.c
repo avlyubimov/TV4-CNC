@@ -868,6 +868,23 @@ static void program_view_preview(lv_obj_t *root) {
         assert(unlink(russian_paths[i])==0);
     }
     for(unsigned i=0;i<=PROGRAM_LIST_CAPACITY;i++)assert(unlink(extra[i])==0);
+    char variants[2][160];
+    for(unsigned i=0;i<2;i++) {
+        snprintf(variants[i],sizeof(variants[i]),"%s/Деталь_латунная_версия_%u.GCODE",directory,i);
+        file=fopen(variants[i],"wb");assert(file);
+        assert(fprintf(file,"(VERSION %u)\n",i)>0 && fclose(file)==0);
+    }
+    press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
+    save_frame("sd-long-names");
+    for(unsigned i=0;i<2;i++) {
+        char caption[80],content[32];
+        snprintf(caption,sizeof(caption),"Деталь_лату...я_версия_%u.GCODE",i);
+        snprintf(content,sizeof(content),"(VERSION %u)",i);
+        press_text(root,caption);dashboard_update();check_dashboard_layout(root);
+        assert(has_label(root,content));
+    }
+    save_frame("sd-long-open");
+    for(unsigned i=0;i<2;i++)assert(unlink(variants[i])==0);
     for(unsigned i=0;i<257;i++) {
         char ignored[96];snprintf(ignored,sizeof(ignored),"%s/%03u.txt",directory,i);
         file=fopen(ignored,"wb");assert(file && fclose(file)==0);

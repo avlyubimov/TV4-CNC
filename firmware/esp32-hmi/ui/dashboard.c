@@ -932,6 +932,35 @@ static void show_program_target(void) {
     lv_obj_invalidate(program_graph);
 }
 
+/* Keep both the job prefix and the revision/extension visible. The button
+ * index still refers to the complete name in program_items. */
+static void program_caption(lv_obj_t *caption,const program_item *item) {
+    char full[PROGRAM_NAME_SIZE+2];
+    snprintf(full,sizeof(full),"%s%s",item->directory?"/ ":"",item->name);
+    size_t length=strlen(full);
+    if(lv_text_get_width(full,length,&tv4_button_12,0)<=210) {
+        lv_label_set_text(caption,full);
+        return;
+    }
+    size_t left=length/2;
+    while(((unsigned char)full[left]&0xc0u)==0x80u)left--;
+    size_t right=left;
+    char compact[sizeof(full)+3];
+    for(unsigned step=0;left && right<length;step++) {
+        if(step%2==0) {
+            do {left--;} while(((unsigned char)full[left]&0xc0u)==0x80u);
+        } else {
+            do {right++;} while(((unsigned char)full[right]&0xc0u)==0x80u);
+        }
+        snprintf(compact,sizeof(compact),"%.*s...%s",(int)left,full,full+right);
+        if(lv_text_get_width(compact,strlen(compact),&tv4_button_12,0)<=210) {
+            lv_label_set_text(caption,compact);
+            return;
+        }
+    }
+    lv_label_set_text(caption,full);
+}
+
 static void program_controls(void) {
     lv_obj_set_state(program_find,LV_STATE_DISABLED,program_busy || !program_name[0]);
     lv_obj_set_state(program_filter_button,LV_STATE_DISABLED,program_busy || !program_available);
@@ -944,9 +973,7 @@ static void program_controls(void) {
         else {
             lv_obj_remove_flag(row,LV_OBJ_FLAG_HIDDEN);
             lv_obj_t *caption=lv_obj_get_child(row,0);
-            const program_item *item=&program_items[i];
-            if(item->directory)lv_label_set_text_fmt(caption,"/ %s",item->name);
-            else lv_label_set_text(caption,item->name);
+            program_caption(caption,&program_items[i]);
         }
         lv_obj_set_state(row,LV_STATE_CHECKED,i<program_count && !program_items[i].directory &&
                          strcmp(program_items[i].name,program_name)==0);
