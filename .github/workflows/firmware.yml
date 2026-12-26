@@ -146,6 +146,8 @@ jobs:
         run: |
           TV4_CAN_HEARTBEAT=1 TV4_CL57_BENCH=1 TV4_PROGRAM_SD=1 ./tools/build_idf.sh rev12-ota '${{ matrix.sdk }}' local > build-ci-evidence/cl57.log 2>&1
           cp 'build-idf-${{ matrix.sdk }}-rev12-ota-can-cl57-program-sd/validation.json' build-ci-evidence/cl57.json
+          TV4_CAN_HEARTBEAT=1 TV4_CL57_BENCH=1 TV4_CL57_60RPM=1 TV4_PROGRAM_SD=1 ./tools/build_idf.sh rev12-ota '${{ matrix.sdk }}' local > build-ci-evidence/cl57-c2.log 2>&1
+          cp 'build-idf-${{ matrix.sdk }}-rev12-ota-can-cl57-60rpm-program-sd/validation.json' build-ci-evidence/cl57-c2.json
       - name: Build microSD program preview (no hardware)
         if: matrix.profile == 'rev12'
         shell: bash

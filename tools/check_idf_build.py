@@ -32,7 +32,7 @@ def install_policy(build):
     return allowed
 
 
-def verify(build, profile, version, *, write_report=True, memory_diagnostics=False, worker_stack_bench=False, worker_tls_bench=False, signed_check_bench=False, restart_bench=False, restart_trace=False, reproducible=None, can_heartbeat=False, program_sd=False, cl57=False):
+def verify(build, profile, version, *, write_report=True, memory_diagnostics=False, worker_stack_bench=False, worker_tls_bench=False, signed_check_bench=False, restart_bench=False, restart_trace=False, reproducible=None, can_heartbeat=False, program_sd=False, cl57=False, cl57_60rpm=False):
     require(profile in {"headless", "rev12", "rev12-memory-bench", "rev12-tls-bench", "rev12-ota"}, "unknown profile")
     require(version in {"5.3.2", "6.1.1"}, "unvalidated SDK")
     build = Path(build)
@@ -52,6 +52,8 @@ def verify(build, profile, version, *, write_report=True, memory_diagnostics=Fal
     ota = profile == "rev12-ota"
     require(config.get("TV4_CAN_HEARTBEAT", False) == can_heartbeat,
             "CAN heartbeat must match explicit build selection")
+    require(config.get("TV4_CL57_60RPM",False) == cl57_60rpm and (not cl57_60rpm or cl57),
+            "CL57 60 rpm profile mismatch")
     require(config.get("TV4_CL57_BENCH",False) == cl57 and (not cl57 or can_heartbeat),
             "CL57 requires the dedicated CAN bench")
     if can_heartbeat:
@@ -208,6 +210,7 @@ def verify(build, profile, version, *, write_report=True, memory_diagnostics=Fal
         require(context["provisioned"] is False, "CAN bench must not provision OTA trust")
         result["can_heartbeat"] = True
         if cl57:result["cl57_bench"]=True
+        if cl57_60rpm:result["cl57_60rpm"]=True
     if program_sd:result['program_sd']=True
     if actual_reproducible:result['reproducible_build']=True
     if worker_stack_bench:result['ota_worker_stack_bench']=True
@@ -232,10 +235,11 @@ if __name__ == "__main__":
     parser.add_argument('--restart-trace',action='store_true')
     parser.add_argument('--reproducible',action='store_true')
     parser.add_argument('--cl57',action='store_true')
+    parser.add_argument('--cl57-60rpm',action='store_true')
     parser.add_argument('--can-heartbeat',action='store_true')
     parser.add_argument('--program-sd',action='store_true')
     args=parser.parse_args()
     try:
-        verify(args.build,args.profile,args.sdk,memory_diagnostics=args.memory_diagnostics,worker_stack_bench=args.worker_stack_bench,worker_tls_bench=args.worker_tls_bench,signed_check_bench=args.signed_check_bench,restart_bench=args.restart_bench,restart_trace=args.restart_trace,reproducible=args.reproducible,can_heartbeat=args.can_heartbeat,program_sd=args.program_sd,cl57=args.cl57)
+        verify(args.build,args.profile,args.sdk,memory_diagnostics=args.memory_diagnostics,worker_stack_bench=args.worker_stack_bench,worker_tls_bench=args.worker_tls_bench,signed_check_bench=args.signed_check_bench,restart_bench=args.restart_bench,restart_trace=args.restart_trace,reproducible=args.reproducible,can_heartbeat=args.can_heartbeat,program_sd=args.program_sd,cl57=args.cl57,cl57_60rpm=args.cl57_60rpm)
     except (ValueError, KeyError, OSError, struct.error) as error:
         raise SystemExit(f"Build validation failed: {error}")

@@ -91,6 +91,25 @@ int main(void)
     tv4_cl57_request(CL57_KEEP,1000);
     for(unsigned n=0;n<18;n++)cycle(true,true);
     assert(controller.ramp==1000 && controller.status.hz==1000);
+    tv4_cl57_request(CL57_KEEP,2000);
+    /* The changed target is delivered after the first report. */
+    cycle(true,true);
+    for(unsigned n=1;n<=25;n++) {
+        cycle(true,true);
+        unsigned expected=CL57_MAX_HZ==2000?1000+40*n:1000;
+        assert(controller.ramp==expected);
+    }
+    cycle(true,true);
+    assert(controller.ramp==CL57_MAX_HZ && controller.status.hz==CL57_MAX_HZ);
+    twai_message_t wrong={.identifier=CL57_STATUS_ID==0x6e2?0x6e4:0x6e2,.data_length_code=8};
+    cl57_pack_status(wrong.data,&controller.status);
+    bench_receive(&wrong,stamp);
+    tv4_cl57_ui_tick(true,true);
+    cl57_status stale;
+    assert(!tv4_cl57_snapshot(&stale) && !reply_state.pending);
+    advance(CL57_LEASE_MS);
+    assert(!controller.ramp && controller.status.phase==CL57_SYNC);
+    start_run();
     cycle(false,true);
     assert(controller.ramp==0);
     start_run();

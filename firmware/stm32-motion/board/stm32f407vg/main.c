@@ -6,7 +6,11 @@
 #include "can_heartbeat.h"
 #ifdef TV4_CL57_BENCH
 #include "cl57_board.h"
+#if defined(CONFIG_TV4_CL57_60RPM) && CONFIG_TV4_CL57_60RPM
+#define TV4_BENCH_PROFILE "stm32f407vg-hsi-cl57-bench-v2"
+#else
 #define TV4_BENCH_PROFILE "stm32f407vg-hsi-cl57-bench-v1"
+#endif
 #else
 #define TV4_BENCH_PROFILE "stm32f407vg-hsi-can-heartbeat-v1"
 #endif

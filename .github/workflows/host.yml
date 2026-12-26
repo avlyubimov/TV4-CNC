@@ -23,7 +23,7 @@ jobs:
         run: |
           args=()
           if [[ '${{ matrix.sanitizer }}' == true ]]; then
-            args+=(-DTV4_HOST_CL57_PREVIEW=ON)
+            args+=(-DTV4_HOST_CL57_PREVIEW=ON -DTV4_HOST_CL57_60RPM=ON)
             args+=('-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined')
           fi
           cmake -S . -B build -G Ninja -DLVGL_DIR="$PWD/vendor-lvgl" "${args[@]}"

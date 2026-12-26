@@ -4,8 +4,14 @@
 
 /* Standard data frames, DLC 8, little endian. Separate from heartbeat v1. */
 enum {
+#if defined(CONFIG_TV4_CL57_60RPM) && CONFIG_TV4_CL57_60RPM
+    CL57_REQUEST_ID=0x6e3, CL57_STATUS_ID=0x6e4, CL57_VERSION=0xc2,
+    CL57_MAX_HZ=2000, CL57_HZ_BITS=11,
+#else
     CL57_REQUEST_ID=0x6e1, CL57_STATUS_ID=0x6e2, CL57_VERSION=0xc1,
-    CL57_MIN_HZ=100, CL57_MAX_HZ=1000, CL57_DEFAULT_HZ=400,
+    CL57_MAX_HZ=1000, CL57_HZ_BITS=10,
+#endif
+    CL57_MIN_HZ=100, CL57_DEFAULT_HZ=400,
     CL57_PULSES_PER_REV=2000, CL57_REPORT_MS=40, CL57_LEASE_MS=150
 };
 typedef enum {
@@ -54,8 +60,11 @@ static inline bool cl57_unpack_command(const uint8_t *p,unsigned length,cl57_com
 }
 static inline void cl57_pack_status(uint8_t *p,const cl57_status *s)
 {
-    uint16_t state=(uint16_t)(0x8000u | ((unsigned)s->phase<<12) |
-                             ((unsigned)s->reverse<<11) | ((unsigned)s->timer<<10) | s->hz);
+    /* C2 uses a distinct CAN ID and the old marker bit for one more Hz bit. */
+    uint16_t state=(uint16_t)((CL57_HZ_BITS==10?0x8000u:0u) |
+                             ((unsigned)s->phase<<(CL57_HZ_BITS+2)) |
+                             ((unsigned)s->reverse<<(CL57_HZ_BITS+1)) |
+                             ((unsigned)s->timer<<CL57_HZ_BITS) | s->hz);
     cl57_write16(p,state);
     cl57_write16(p+2,s->ticket);
     cl57_write16(p+4,(uint16_t)s->pulses);
@@ -65,13 +74,13 @@ static inline bool cl57_unpack_status(const uint8_t *p,unsigned length,cl57_stat
 {
     if(!p || length!=8)return false;
     uint16_t flags=cl57_read16(p);
-    cl57_phase phase=(cl57_phase)((flags>>12)&7u);
-    unsigned hz=flags&1023u;
-    bool active=(flags&1024u)!=0;
-    if(!(flags&0x8000u) || phase>CL57_FAULT || active!=(hz!=0) ||
+    cl57_phase phase=(cl57_phase)((flags>>(CL57_HZ_BITS+2))&7u);
+    unsigned hz=flags&((1u<<CL57_HZ_BITS)-1u);
+    bool active=(flags&(1u<<CL57_HZ_BITS))!=0;
+    if((CL57_HZ_BITS==10 && !(flags&0x8000u)) || phase>CL57_FAULT || active!=(hz!=0) ||
        (hz && (hz<CL57_MIN_HZ || hz>CL57_MAX_HZ)) ||
        (active && phase!=CL57_RUN && phase!=CL57_BRAKING))return false;
-    *s=(cl57_status){phase,(flags&2048u)!=0,active,(uint16_t)hz,cl57_read16(p+2),
+    *s=(cl57_status){phase,(flags&(1u<<(CL57_HZ_BITS+1)))!=0,active,(uint16_t)hz,cl57_read16(p+2),
         cl57_read16(p+4)|((uint32_t)cl57_read16(p+6)<<16)};
     return true;
 }

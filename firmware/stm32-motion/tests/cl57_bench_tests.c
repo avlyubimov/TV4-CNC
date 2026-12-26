@@ -78,9 +78,19 @@ static void track(unsigned duration,unsigned setpoint)
         if(i%40u==0u)send_op(CL57_KEEP,(uint16_t)setpoint);
         if(timer[0]&1u) {
             unsigned ticks=timer[0x2c/4]+1u;
-            assert(ticks>=1000 && ticks<=10000 && timer[0x34/4]+20u==ticks);
-            timer[0x24/4]+=1000;
-            if(timer[0x24/4]>=ticks)update_edge();
+            unsigned remaining=1000;
+            while(remaining && (timer[0]&1u)) {
+                assert(ticks>=1000000u/CL57_MAX_HZ && ticks<=10000 && timer[0x34/4]+20u==ticks);
+                unsigned elapsed=timer[0x24/4];
+                assert(elapsed<ticks);
+                if(remaining<ticks-elapsed) {
+                    timer[0x24/4]+=remaining;
+                    break;
+                }
+                remaining-=ticks-elapsed;
+                update_edge();
+                ticks=timer[0x2c/4]+1u;
+            }
         }
     }
 }
@@ -121,9 +131,9 @@ static void codec(void)
 {
     uint8_t bytes[8];
     cl57_command decoded;
-    for(unsigned hz=0;hz<1100;hz++) {
+    for(unsigned hz=0;hz<2100;hz++) {
         cl57_pack_command(bytes,(cl57_command){CL57_START,0x1234,(uint16_t)hz,0xff});
-        assert(cl57_unpack_command(bytes,8,&decoded)==(hz>=100 && hz<=1000));
+        assert(cl57_unpack_command(bytes,8,&decoded)==(hz>=100 && hz<=CL57_MAX_HZ));
     }
     for(unsigned n=0;n<16;n++)if(n!=8)assert(!cl57_unpack_command(bytes,n,&decoded));
     cl57_pack_command(bytes,(cl57_command){CL57_ARM,0x1234,400,99});
@@ -137,7 +147,28 @@ static void codec(void)
     cl57_pack_status(bytes,&s);
     assert(cl57_unpack_status(bytes,8,&parsed));
     assert(parsed.hz==1000 && parsed.ticket==65535 && parsed.pulses==s.pulses && parsed.reverse && parsed.timer);
-    bytes[1]&=0x7fu;
+    for(unsigned hz=100;hz<=CL57_MAX_HZ;hz++) {
+        s.hz=(uint16_t)hz;
+        s.reverse=(hz&1u)!=0;
+        cl57_pack_status(bytes,&s);
+        assert(cl57_unpack_status(bytes,8,&parsed) && parsed.hz==hz && parsed.reverse==s.reverse);
+        assert(parsed.timer && parsed.phase==CL57_RUN && parsed.pulses==s.pulses);
+    }
+    cl57_pack_command(bytes,(cl57_command){CL57_START,0,400,1});
+    bytes[0]=CL57_VERSION==0xc1?0xc2:0xc1;
+    assert(!cl57_unpack_command(bytes,8,&decoded));
+    cl57_pack_status(bytes,&s);
+    /* Reject a running timer without a rate, or an out-of-range rate.
+     * At 2000 Hz bit 10 used to alias the timer bit in the C1 layout. */
+    s.hz=0;
+    cl57_pack_status(bytes,&s);
+    assert(!cl57_unpack_status(bytes,8,&parsed));
+    s.hz=CL57_MAX_HZ+1;
+    cl57_pack_status(bytes,&s);
+    assert(!cl57_unpack_status(bytes,8,&parsed));
+    s.hz=CL57_MAX_HZ;
+    cl57_pack_status(bytes,&s);
+    bytes[1]=0xffu;
     assert(!cl57_unpack_status(bytes,8,&parsed));
     assert(!cl57_unpack_status(bytes,7,&parsed));
 }
@@ -155,6 +186,9 @@ int main(void)
     assert(gpio[8]==2u<<24 && timer[0x28/4]==15 && timer[0x18/4]==0x78);
     assert(timer[0x20/4]==3 && irq==(1u<<30) && !(timer[0]&1u));
     assert(can[0x240/4]==((uint32_t)CL57_REQUEST_ID<<21));
+    assert(can[0x244/4]==0xffe00006u);
+    assert(CL57_REQUEST_ID==(CL57_MAX_HZ==2000?0x6e3:0x6e1));
+    assert(CL57_STATUS_ID==(CL57_MAX_HZ==2000?0x6e4:0x6e2));
     poll_at(1);
     assert(cl57_diagnostics.phase==CL57_SYNC && !cl57_diagnostics.timer);
     send_op(CL57_STOP,400);
@@ -168,9 +202,16 @@ int main(void)
     assert(cl57_diagnostics.hz==400);
     track(720,1000);
     assert(timer[0x2c/4]==999 && timer[0x34/4]==980 && cl57_diagnostics.hz==1000);
-    send_op(CL57_REVERSE,1000);
+    if(CL57_MAX_HZ==2000) {
+        track(1100,2000);
+        assert(timer[0x2c/4]==499 && timer[0x34/4]==480 && cl57_diagnostics.hz==2000);
+        unsigned at_speed=edges;
+        track(1000,2000);
+        assert(edges-at_speed==2000);
+    }
+    send_op(CL57_REVERSE,CL57_MAX_HZ);
     assert(!cl57_diagnostics.reverse && cl57_diagnostics.phase==CL57_BRAKING);
-    track(960,1000);
+    track(CL57_MAX_HZ-40u,CL57_MAX_HZ);
     assert(cl57_diagnostics.phase==CL57_IDLE && !cl57_diagnostics.timer && cl57_diagnostics.reverse);
     assert((gpio[5]&0xc0u)==0x40 && cl57_diagnostics.pulses==edges);
     unsigned stopped=edges;
@@ -178,7 +219,8 @@ int main(void)
     assert(!cl57_diagnostics.timer && edges==stopped);
     send_op(CL57_ARM,400);
     send_op(CL57_START,400);
-    track(370,400);
+    track(CL57_MAX_HZ+100u,CL57_MAX_HZ);
+    assert(cl57_diagnostics.hz==CL57_MAX_HZ);
     for(unsigned i=0;i<CL57_LEASE_MS;i++)poll_at(now+1);
     assert(!cl57_diagnostics.timer && cl57_diagnostics.phase==CL57_SYNC);
     send_op(CL57_KEEP,400);

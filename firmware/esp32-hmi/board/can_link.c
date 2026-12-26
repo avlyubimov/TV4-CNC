@@ -142,7 +142,7 @@ bool tv4_hmi_can_start(void)
     const twai_filter_config_t filter = {
         .acceptance_code = (uint32_t)TV4_CAN_HEARTBEAT_ID << 21,
 #if CONFIG_TV4_CL57_BENCH
-        .acceptance_mask = ~(0x7fdu << 21), /* 0x6E0 or 0x6E2 */
+        .acceptance_mask = ~(0x7ffu << 21) | ((TV4_CAN_HEARTBEAT_ID ^ (uint32_t)CL57_STATUS_ID) << 21),
 #else
         .acceptance_mask = ~(0x7ffu << 21),
 #endif

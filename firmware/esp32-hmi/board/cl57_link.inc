@@ -24,7 +24,7 @@ static bool replied;
 static void bench_receive(const twai_message_t *frame,uint32_t now)
 {
     cl57_observation obs={.received=now};
-    obs.valid=cl57_unpack_status(frame->data,frame->data_length_code,&obs.sample);
+    obs.valid=frame->identifier==CL57_STATUS_ID && cl57_unpack_status(frame->data,frame->data_length_code,&obs.sample);
     xQueueOverwrite(reports,&obs);
 }
 
