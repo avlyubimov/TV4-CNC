@@ -413,6 +413,23 @@ static void part_catalog_preview_ui(lv_obj_t *root) {
     assert(after.tools.revision==before.tools.revision && after.journal.total==before.journal.total);
 }
 
+static void touch_sample(lv_indev_t *input,lv_indev_data_t *data) {
+    *data=*(const lv_indev_data_t *)lv_indev_get_user_data(input);
+}
+static void touch_plot(lv_obj_t *root,int x,int y) {
+    lv_indev_t *input=lv_indev_create();
+    lv_indev_set_type(input,LV_INDEV_TYPE_POINTER);
+    lv_indev_data_t sample={.point={x,y},.state=LV_INDEV_STATE_PRESSED};
+    lv_indev_set_user_data(input,&sample);
+    lv_indev_set_read_cb(input,touch_sample);
+    lv_obj_update_layout(root);
+    lv_indev_read(input);
+    sample.state=LV_INDEV_STATE_RELEASED;
+    lv_indev_read(input);
+    dashboard_update();check_dashboard_layout(root);
+    lv_indev_delete(input);
+}
+
 static void program_view_preview(lv_obj_t *root) {
     char directory[]="/tmp/tv4-program-preview.XXXXXX";
     assert(mkdtemp(directory));
@@ -520,6 +537,11 @@ static void program_view_preview(lv_obj_t *root) {
     assert(has_label(root,"К строке 2") && has_label(root,"G3    X (радиус) 10,000    Z 0,000 мм"));
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PLOT_NEXT)),LV_STATE_DISABLED));
     save_frame("sd-xz-selected-arc");
+    touch_plot(root,711,238);
+    assert(has_label(root,tr(NULL,S_PLOT_SOURCE)));
+    touch_plot(root,590,209);
+    assert(has_label(root,"К строке 2"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PLOT_NEXT)),LV_STATE_DISABLED));
     press(root,S_PLOT_PREVIOUS);
     assert(has_label(root,tr(NULL,S_PLOT_SOURCE)));
     press(root,S_PROGRAM_BACK_TO_TEXT);
@@ -605,6 +627,12 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_PLOT_NEXT);
     assert(has_label(root,"К строке 4"));
     press(root,S_PLOT_NEXT);
+    assert(has_label(root,"К строке 5"));
+    touch_plot(root,617,201);
+    assert(has_label(root,"К строке 4"));
+    touch_plot(root,646,276);
+    assert(has_label(root,tr(NULL,S_PLOT_SOURCE)));
+    touch_plot(root,422,234);
     assert(has_label(root,"К строке 5"));
     save_frame("tv4test-selected");
     press_text(root,"К строке 5");dashboard_update();check_dashboard_layout(root);

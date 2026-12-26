@@ -61,7 +61,7 @@ static part_group parts_group;
 static bool parts_dirty,parts_end_view;
 static profile_outline parts_outline;
 enum { PROGRAM_FILES_BACK = PROGRAM_LIST_CAPACITY + 1, PROGRAM_FILES_NEXT,
-       PROGRAM_TEXT_FIRST, PROGRAM_TEXT_BACK, PROGRAM_TEXT_NEXT, PROGRAM_TOGGLE_PLOT, PROGRAM_PARENT, PROGRAM_SOURCE, PROGRAM_FIND, PROGRAM_OPEN_LINE };
+       PROGRAM_TEXT_FIRST, PROGRAM_TEXT_BACK, PROGRAM_TEXT_NEXT, PROGRAM_TOGGLE_PLOT, PROGRAM_PARENT, PROGRAM_SOURCE, PROGRAM_FIND, PROGRAM_OPEN_LINE, PROGRAM_PICK };
 enum { PROGRAM_HISTORY = 16 };
 static lv_obj_t *program_panel,*program_refresh,*program_status_text,*program_title;
 static lv_obj_t *program_show_plot,*program_text_panel,*program_graph_panel,*program_graph_title,*program_graph;
@@ -71,7 +71,7 @@ static program_cursor program_issue;
 enum { PLOT_WIDTH = 399, PLOT_HEIGHT = 159, PLOT_MARGIN = 20 };
 static struct { lv_point_precise_t pixel; gcode_plot_point source; } program_plot_points[GCODE_PLOT_POINTS];
 /* Zero is the overview. Other selections are the last point of a block. */
-static unsigned program_plot_count,program_selected;
+static unsigned program_plot_count,program_selected,program_pick;
 static unsigned program_block_start(void) {
     unsigned start=program_selected;
     while(start>1 && program_plot_points[start-1].source.line==program_plot_points[start].source.line)
@@ -758,6 +758,48 @@ static void program_plot_visibility(bool show) {
                             tr(NULL,show?S_PROGRAM_BACK_TO_TEXT:S_PROGRAM_PLOT));
 }
 
+/* Work in screen pixels. Compare the projection onto each finite segment,
+ * so an extension beyond an endpoint cannot steal the touch from a nearby arc. */
+static int plot_distance(unsigned index,int x,int y) {
+    const lv_point_precise_t p=program_plot_points[index-1].pixel;
+    const lv_point_precise_t q=program_plot_points[index].pixel;
+    int dx=(int)q.x-(int)p.x,dy=(int)q.y-(int)p.y;
+    int rx=x-(int)p.x,ry=y-(int)p.y;
+    int square=dx*dx+dy*dy;
+    int dot=rx*dx+ry*dy;
+    if(dot<=0)return rx*rx+ry*ry; /* Also handles a subpixel segment. */
+    if(dot>=square)return (rx-dx)*(rx-dx)+(ry-dy)*(ry-dy);
+    int64_t cross=(int64_t)rx*dy-(int64_t)ry*dx;
+    return (int)((cross*cross+square/2)/square);
+}
+
+static unsigned program_block_end(unsigned point) {
+    while(point && point+1<program_plot_count &&
+          program_plot_points[point+1].source.line==program_plot_points[point].source.line)
+        ++point;
+    return point;
+}
+
+static void pick_program_move(lv_event_t *event) {
+    if(program_busy || !program_showing_plot || !program_plot_count)return;
+    lv_indev_t *touch=lv_event_get_indev(event);
+    if(!touch || lv_indev_get_type(touch)!=LV_INDEV_TYPE_POINTER)return;
+    lv_point_t where;
+    lv_area_t area;
+    lv_indev_get_point(touch,&where);
+    lv_obj_get_coords(program_graph,&area);
+    if(where.x<area.x1 || where.x>area.x2 || where.y<area.y1 || where.y>area.y2)return;
+    int best=16*16+1;
+    unsigned selected=0;
+    for(unsigned i=1;i<program_plot_count;i++) {
+        int score=plot_distance(i,where.x-area.x1,where.y-area.y1);
+        if(score<best) {best=score;selected=i;}
+    }
+    /* Empty space restores the overview. Arc fragments form one move. */
+    program_pick=program_block_end(selected);
+    program_intent=PROGRAM_PICK;
+}
+
 static void draw_program_plot(lv_event_t *event) {
     lv_layer_t *layer=lv_event_get_layer(event);
     lv_area_t bounds;
@@ -869,10 +911,7 @@ static void show_program_plot(const gcode_plot *plot) {
 static void select_program_block(bool next) {
     if(next) {
         if(program_selected+1>=program_plot_count)return;
-        unsigned i=program_selected+1;
-        while(i+1<program_plot_count && program_plot_points[i+1].source.line==program_plot_points[i].source.line)
-            ++i;
-        program_selected=i;
+        program_selected=program_block_end(program_selected+1);
     } else {
         if(!program_selected)return;
         program_selected=program_block_start()-1;
@@ -1074,6 +1113,8 @@ static void create_program_view(lv_obj_t *root) {
     lv_label_set_long_mode(program_graph_title,LV_LABEL_LONG_DOT);
     program_graph=panel(program_graph_panel,12,29,PLOT_WIDTH,PLOT_HEIGHT,0x07131e);
     lv_obj_add_event_cb(program_graph,draw_program_plot,LV_EVENT_DRAW_MAIN_END,NULL);
+    lv_obj_add_flag(program_graph,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(program_graph,pick_program_move,LV_EVENT_CLICKED,NULL);
     muted(label(program_graph,"X",8,6,18));
     muted(label(program_graph,"Z",375,134,18));
     program_graph_legend=label(program_graph_panel,tr(NULL,S_PROGRAM_PLOT_LEGEND),12,196,400);
@@ -1266,6 +1307,14 @@ static void update_program_view(void) {
     if(program_intent<0)return;
     unsigned action=(unsigned)program_intent;
     program_intent=-1;
+    if(action==PROGRAM_PICK) {
+        if(program_showing_plot && !program_busy && program_pick<program_plot_count) {
+            program_selected=program_pick;
+            show_program_target();
+            program_controls();
+        }
+        return;
+    }
     if(action==PROGRAM_FIND) {
         if(line_panel)close_line_panel();
         else if(!program_busy && program_name[0] && view==VIEW_PROGRAM)open_line_panel();
