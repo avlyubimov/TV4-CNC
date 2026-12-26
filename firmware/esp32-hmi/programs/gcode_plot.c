@@ -2,6 +2,8 @@
 #include <ctype.h>
 #include <math.h>
 
+_Static_assert(GCODE_PLOT_BYTES <= UINT16_MAX + 1u, "source positions require wider fields");
+
 enum { BLOCK_BYTES = 160, SCALE = 1000000 };
 enum { AXIS_X = 1, AXIS_Z = 2 };
 typedef enum { MOTION_NONE, MOTION_RAPID, MOTION_LINEAR, MOTION_CW, MOTION_CCW } motion_mode;
@@ -146,11 +148,11 @@ static bool coordinate(int64_t real, int32_t previous, bool relative, bool inche
     return true;
 }
 
-static gcode_plot_status append_point(gcode_plot *plot, int32_t x, int32_t z, bool rapid) {
+static gcode_plot_status append_point(gcode_plot *plot, int32_t x, int32_t z) {
     if (plot->count && plot->points[plot->count-1].x_um == x &&
         plot->points[plot->count-1].z_um == z) return GCODE_PLOT_OK;
     if (plot->count == GCODE_PLOT_POINTS) return GCODE_PLOT_LIMIT;
-    plot->points[plot->count++] = (gcode_plot_point){x, z, rapid};
+    plot->points[plot->count++] = (gcode_plot_point){.x_um=x, .z_um=z};
     return GCODE_PLOT_OK;
 }
 
@@ -204,10 +206,10 @@ static gcode_plot_status append_arc(const plot_block *block, const plot_state *s
         double partial_x = cx + radius * sin(position), partial_z = cz + radius * cos(position);
         if (partial_x < INT32_MIN || partial_x > INT32_MAX || partial_z < INT32_MIN || partial_z > INT32_MAX)
             return GCODE_PLOT_LIMIT;
-        status = append_point(plot, (int32_t)llround(partial_x), (int32_t)llround(partial_z), false);
+        status = append_point(plot, (int32_t)llround(partial_x), (int32_t)llround(partial_z));
         if (status != GCODE_PLOT_OK) return status;
     }
-    return append_point(plot, x, z, false);
+    return append_point(plot, x, z);
 }
 
 static gcode_plot_status apply_block(const plot_block *block, plot_state *state, gcode_plot *plot) {
@@ -242,21 +244,21 @@ static gcode_plot_status apply_block(const plot_block *block, plot_state *state,
     state->z = z;
     state->known_axes |= block->axes;
     if (arc || state->known_axes != (AXIS_X | AXIS_Z)) return status;
-    return append_point(plot, x, z, state->motion == MOTION_RAPID);
+    return append_point(plot, x, z);
 }
 
 void gcode_plot_read(FILE *file, gcode_plot *plot) {
     *plot = (gcode_plot){.line = 1};
     plot_state state = {0};
     char buffer[BLOCK_BYTES];
-    unsigned length = 0, bytes = 0;
+    unsigned length = 0, bytes = 0, start = 0;
     bool skip_lf = false, enclosed = false, started = false;
     for (;;) {
         int ch = fgetc(file);
         if (ch != EOF && ++bytes > GCODE_PLOT_BYTES) { plot->status = GCODE_PLOT_LIMIT; break; }
         if (skip_lf) {
             skip_lf = false;
-            if (ch == '\n') continue;
+            if (ch == '\n') { start = bytes; continue; }
         }
         if (ch != EOF && ch != '\r' && ch != '\n') {
             if (!ch || length == sizeof(buffer)-1) {
@@ -277,7 +279,15 @@ void gcode_plot_read(FILE *file, gcode_plot *plot) {
             enclosed = true;
         }
         started |= block.has_word;
+        unsigned first = plot->count;
         plot->status = apply_block(&block, &state, plot);
+        /* All tessellation points of an arc belong to one source block. */
+        for (unsigned i = first; i < plot->count; i++) {
+            plot->points[i].offset = (uint16_t)start;
+            plot->points[i].line = (uint16_t)plot->line;
+            plot->points[i].motion = (uint8_t)(state.motion - MOTION_RAPID);
+        }
+        start = bytes;
         if (plot->status != GCODE_PLOT_OK || block.stop || ch == EOF) break;
         plot->line++;
         length = 0;

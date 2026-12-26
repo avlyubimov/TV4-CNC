@@ -61,14 +61,21 @@ static part_group parts_group;
 static bool parts_dirty,parts_end_view;
 static profile_outline parts_outline;
 enum { PROGRAM_FILES_BACK = PROGRAM_LIST_CAPACITY + 1, PROGRAM_FILES_NEXT,
-       PROGRAM_TEXT_FIRST, PROGRAM_TEXT_BACK, PROGRAM_TEXT_NEXT, PROGRAM_TOGGLE_PLOT, PROGRAM_PARENT };
+       PROGRAM_TEXT_FIRST, PROGRAM_TEXT_BACK, PROGRAM_TEXT_NEXT, PROGRAM_TOGGLE_PLOT, PROGRAM_PARENT, PROGRAM_SOURCE };
 enum { PROGRAM_HISTORY = 16 };
 static lv_obj_t *program_panel,*program_refresh,*program_status_text,*program_title;
 static lv_obj_t *program_show_plot,*program_text_panel,*program_graph_panel,*program_graph_title,*program_graph;
 static bool program_showing_plot;
 enum { PLOT_WIDTH = 399, PLOT_HEIGHT = 159, PLOT_MARGIN = 20 };
-static struct { lv_point_precise_t pixel; bool rapid; } program_plot_points[GCODE_PLOT_POINTS];
-static unsigned program_plot_count;
+static struct { lv_point_precise_t pixel; gcode_plot_point source; } program_plot_points[GCODE_PLOT_POINTS];
+/* Zero is the overview. Other selections are the last point of a block. */
+static unsigned program_plot_count,program_selected;
+static unsigned program_block_start(void) {
+    unsigned start=program_selected;
+    while(start>1 && program_plot_points[start-1].source.line==program_plot_points[start].source.line)
+        --start;
+    return start;
+}
 static lv_obj_t *program_buttons[PROGRAM_LIST_CAPACITY],*program_lines[PROGRAM_ROWS],*program_numbers[PROGRAM_ROWS];
 static lv_obj_t *program_pagers[PROGRAM_TEXT_NEXT-PROGRAM_FILES_BACK+1];
 static lv_obj_t *program_parent,*program_location;
@@ -747,19 +754,30 @@ static void draw_program_plot(lv_event_t *event) {
     lv_obj_get_coords(program_graph,&bounds);
     lv_draw_line_dsc_t segment;
     lv_draw_line_dsc_init(&segment);
-    for(unsigned i=1;i<program_plot_count;i++) {
-        bool rapid=program_plot_points[i].rapid;
-        segment.color=lv_color_hex(rapid?0x8ca0b3:0x44caff);
-        segment.width=rapid?1:2;
-        segment.p1=program_plot_points[i-1].pixel;
-        segment.p2=program_plot_points[i].pixel;
-        segment.p1.x+=bounds.x1;segment.p2.x+=bounds.x1;
-        segment.p1.y+=bounds.y1;segment.p2.y+=bounds.y1;
-        lv_draw_line(layer,&segment);
+    /* Paint the selected block last, including coincident return paths. */
+    unsigned first=program_block_start();
+    for(unsigned pass=0;pass<(program_selected?2u:1u);pass++) {
+        for(unsigned i=1;i<program_plot_count;i++) {
+            bool selected=i>=first && i<=program_selected;
+            if(selected!=(pass==1))continue;
+            bool rapid=program_plot_points[i].source.motion==0;
+            segment.color=lv_color_hex(rapid?0x8ca0b3:0x44caff);
+            segment.width=rapid?1:2;
+            if(selected) {
+                segment.color=lv_color_hex(0xffc155);
+                segment.width=4;
+            }
+            segment.p1=program_plot_points[i-1].pixel;
+            segment.p2=program_plot_points[i].pixel;
+            segment.p1.x+=bounds.x1;segment.p2.x+=bounds.x1;
+            segment.p1.y+=bounds.y1;segment.p2.y+=bounds.y1;
+            lv_draw_line(layer,&segment);
+        }
     }
 }
 
 static void scale_program_plot(const gcode_plot *plot) {
+    program_selected=0;
     program_plot_count=plot->count;
     if(!plot->count)return;
     int32_t x_min=plot->points[0].x_um,x_max=x_min,z_min=plot->points[0].z_um,z_max=z_min;
@@ -788,7 +806,7 @@ static void scale_program_plot(const gcode_plot *plot) {
         gcode_plot_point point=plot->points[i];
         program_plot_points[i].pixel.x=left+(int)(((int64_t)point.z_um-z_min)*scale_pixels/scale_span);
         program_plot_points[i].pixel.y=top+(int)(((int64_t)x_max-point.x_um)*scale_pixels/scale_span);
-        program_plot_points[i].rapid=point.rapid;
+        program_plot_points[i].source=point;
     }
 }
 
@@ -815,6 +833,28 @@ static void show_program_plot(const gcode_plot *plot) {
     }
 }
 
+static void select_program_block(bool next) {
+    if(next) {
+        if(program_selected+1>=program_plot_count)return;
+        unsigned i=program_selected+1;
+        while(i+1<program_plot_count && program_plot_points[i+1].source.line==program_plot_points[i].source.line)
+            ++i;
+        program_selected=i;
+    } else {
+        if(!program_selected)return;
+        program_selected=program_block_start()-1;
+    }
+    if(!program_selected)lv_label_set_text(program_graph_title,program_name);
+    else {
+        const gcode_plot_point *target=&program_plot_points[program_selected].source;
+        char x[20],z[20];
+        format_mm(target->x_um,x,sizeof x);
+        format_mm(target->z_um,z,sizeof z);
+        lv_label_set_text_fmt(program_graph_title,tr(NULL,S_PLOT_TARGET),(unsigned)target->motion,x,z);
+    }
+    lv_obj_invalidate(program_graph);
+}
+
 static void program_controls(void) {
     for(unsigned i=0;i<PROGRAM_LIST_CAPACITY;i++) {
         lv_obj_t *row=program_buttons[i];
@@ -833,11 +873,23 @@ static void program_controls(void) {
     lv_obj_set_state(program_refresh,LV_STATE_DISABLED,program_busy);
     lv_obj_set_state(program_parent,LV_STATE_DISABLED,program_busy || !program_directory[0]);
     lv_obj_set_state(program_show_plot,LV_STATE_DISABLED,program_busy || !program_name[0]);
-    const bool enabled[]={program_count && program_list_previous,program_count && program_list_next,
-                         program_first.offset!=0,program_history_count!=0,program_text_next};
+    bool enabled[]={program_count && program_list_previous,program_count && program_list_next,
+                    program_first.offset!=0,program_history_count!=0,program_text_next};
+    const unsigned base=PROGRAM_TEXT_FIRST-PROGRAM_FILES_BACK;
+    const string_id text_keys[]={S_PROGRAM_TEXT_FIRST,S_PROGRAM_TEXT_BACK,S_PROGRAM_TEXT_NEXT};
+    const string_id graph_keys[]={S_PLOT_PREVIOUS,S_PLOT_SOURCE,S_PLOT_NEXT};
+    if(program_showing_plot) {
+        enabled[base]=enabled[base+1]=program_selected!=0;
+        enabled[base+2]=program_selected+1<program_plot_count;
+    }
+    for(unsigned i=0;i<3;i++) {
+        lv_obj_t *caption=lv_obj_get_child(program_pagers[base+i],0);
+        if(program_showing_plot && i==1 && program_selected)
+            lv_label_set_text_fmt(caption,tr(NULL,S_PLOT_LINE),(unsigned)program_plot_points[program_selected].source.line);
+        else lv_label_set_text_static(caption,tr(NULL,program_showing_plot?graph_keys[i]:text_keys[i]));
+    }
     for(unsigned i=0;i<sizeof(enabled)/sizeof(*enabled);i++)
-        lv_obj_set_state(program_pagers[i],LV_STATE_DISABLED,program_busy || !enabled[i] ||
-                         (program_showing_plot && i>=PROGRAM_TEXT_FIRST-PROGRAM_FILES_BACK));
+        lv_obj_set_state(program_pagers[i],LV_STATE_DISABLED,program_busy || !enabled[i]);
 }
 
 static void program_availability(void) {
@@ -943,14 +995,15 @@ static void show_program_details(void) {
 
 static void program_show_page(const program_result *result) {
     program_plot_visibility(false);
-    if(pending_program_action==PROGRAM_TEXT_NEXT) {
+    if(pending_program_action==PROGRAM_TEXT_NEXT ||
+       (pending_program_action==PROGRAM_SOURCE && program_first.offset!=result->preview.first.offset)) {
         if(program_history_count==PROGRAM_HISTORY) {
             memmove(program_history,program_history+1,(PROGRAM_HISTORY-1)*sizeof(*program_history));
             program_history_count--;
         }
         program_history[program_history_count++]=program_first;
     } else if(pending_program_action==PROGRAM_TEXT_BACK) program_history_count--;
-    else program_history_count=0;
+    else if(pending_program_action!=PROGRAM_SOURCE) program_history_count=0;
 
     memcpy(program_name,result->preview.name,sizeof(program_name));
     program_stamp=result->preview.stamp;
@@ -959,6 +1012,9 @@ static void program_show_page(const program_result *result) {
     program_text_next=result->preview.more;
     lv_label_set_text(program_title,program_name);
     for(unsigned i=0;i<PROGRAM_ROWS;i++) {
+        bool selected=pending_program_action==PROGRAM_SOURCE && i==0;
+        lv_obj_set_style_text_color(program_numbers[i],lv_color_hex(selected?0xffc155:0xc1d6e8),0);
+        lv_obj_set_style_text_color(program_lines[i],lv_color_hex(selected?0xffc155:0xffffff),0);
         if(i<result->preview.count) {
             lv_label_set_text_fmt(program_numbers[i],"%lu",(unsigned long)result->preview.line[i]);
             lv_label_set_text(program_lines[i],result->preview.rows[i]);
@@ -988,6 +1044,13 @@ static bool program_page_request(unsigned action, program_request *request) {
         request->kind=PROGRAM_PLOT;
         memcpy(request->name,program_name,sizeof(request->name));
         request->stamp=program_stamp;
+    } else if(action==PROGRAM_SOURCE) {
+        if(!program_showing_plot || !program_selected || !program_name[0])return false;
+        const gcode_plot_point *point=&program_plot_points[program_selected].source;
+        request->kind=PROGRAM_PREVIEW;
+        memcpy(request->name,program_name,sizeof(request->name));
+        request->stamp=program_stamp;
+        request->cursor=(program_cursor){.offset=point->offset,.line=point->line};
     } else if(action>=PROGRAM_TEXT_FIRST) {
         if(program_showing_plot)return false;
         if((action==PROGRAM_TEXT_FIRST && !program_first.offset) ||
@@ -1063,6 +1126,14 @@ static void update_program_view(void) {
     if(program_intent<0)return;
     unsigned action=(unsigned)program_intent;
     program_intent=-1;
+    if(program_showing_plot && !program_busy) {
+        if(action==PROGRAM_TEXT_FIRST || action==PROGRAM_TEXT_NEXT) {
+            select_program_block(action==PROGRAM_TEXT_NEXT);
+            program_controls();
+            return;
+        }
+        if(action==PROGRAM_TEXT_BACK)action=PROGRAM_SOURCE;
+    }
     if(action==PROGRAM_TOGGLE_PLOT && program_showing_plot) {
         program_plot_visibility(false);
         show_program_details();

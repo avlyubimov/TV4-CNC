@@ -11,7 +11,10 @@ typedef enum {
 
 typedef struct {
     int32_t x_um, z_um;
-    bool rapid;
+    /* Offset and physical line in the original file. Each emitting block
+     * consumes at least one byte, so both fit in 16 bits at the 64 KiB cap. */
+    uint16_t offset,line;
+    uint8_t motion; /* Effective G0..G3, including modal continuation. */
 } gcode_plot_point;
 
 typedef struct {
