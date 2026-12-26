@@ -782,6 +782,62 @@ static void ota_preview(lv_obj_t *original) {
     firmware_view_destroy(&view);assert(!view.panel && !view.confirm);ota_fixture=false;
     lv_screen_load(original);lv_obj_delete(screen);
 }
+#if CONFIG_TV4_CL57_BENCH
+#include "cl57_link.h"
+static cl57_status drive_sample;
+static bool drive_connected;
+static cl57_op requested_drive;
+static uint16_t requested_hz;
+bool tv4_cl57_snapshot(cl57_status *sample)
+{
+    *sample=drive_sample;
+    return drive_connected;
+}
+void tv4_cl57_request(cl57_op op,uint16_t hz)
+{
+    requested_drive=op;
+    requested_hz=hz;
+}
+static void drive_preview(lv_obj_t *root)
+{
+    press(root,S_SETTINGS);
+    press(root,S_CL57_TITLE);
+    assert(dashboard_get_view()==VIEW_CL57);
+    assert(has_label(root,tr(NULL,S_CL57_LOST)));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_CL57_START)),LV_STATE_DISABLED));
+    save_frame("cl57-offline");
+    drive_connected=true;
+    drive_sample=(cl57_status){.phase=CL57_IDLE};
+    lv_tick_inc(120);
+    dashboard_update();
+    assert(!lv_obj_has_state(find_button(root,tr(NULL,S_CL57_ARM)),LV_STATE_DISABLED));
+    save_frame("cl57-ready");
+    press(root,S_CL57_FORWARD);
+    assert(requested_drive==CL57_FORWARD && requested_hz==400);
+    press(root,S_CL57_ARM);
+    assert(requested_drive==CL57_ARM);
+    drive_sample.phase=CL57_ARMED;
+    lv_tick_inc(120);
+    dashboard_update();
+    assert(!lv_obj_has_state(find_button(root,tr(NULL,S_CL57_START)),LV_STATE_DISABLED));
+    press(root,S_CL57_START);
+    assert(requested_drive==CL57_START && requested_hz==400);
+    press(root,S_CL57_PRESET1000);
+    assert(requested_drive==CL57_KEEP && requested_hz==1000);
+    drive_sample=(cl57_status){.phase=CL57_RUN,.timer=true,.hz=1000,.pulses=4294967295u};
+    lv_tick_inc(120);
+    dashboard_update();
+    check_dashboard_layout(root);
+    save_frame("cl57-running");
+    press(root,S_CL57_REVERSE);
+    assert(requested_drive==CL57_REVERSE);
+    press(root,S_CL57_BRAKE);
+    assert(requested_drive==CL57_BRAKE);
+    press(root,S_HOME);
+    assert(requested_drive==CL57_STOP && dashboard_get_view()==VIEW_HOME);
+    drive_connected=false;
+}
+#endif
 static void device_readouts_preview(lv_obj_t *root) {
     dashboard_create(DASHBOARD_DEVICE);
     check_dashboard_layout(root);
@@ -798,6 +854,9 @@ static void device_readouts_preview(lv_obj_t *root) {
     assert(has_label(root,tr(NULL,S_LINK_UP)) && has_label(root,"24.12.2026"));
     assert(has_label(root,tr(NULL,S_TELEMETRY_UNAVAILABLE)));
     save_frame("device-no-telemetry");
+#if CONFIG_TV4_CL57_BENCH
+    drive_preview(root);
+#endif
 
     press(root,S_X_PLUS);
     press_text(root,"+");

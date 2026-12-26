@@ -32,7 +32,7 @@ def install_policy(build):
     return allowed
 
 
-def verify(build, profile, version, *, write_report=True, memory_diagnostics=False, worker_stack_bench=False, worker_tls_bench=False, signed_check_bench=False, restart_bench=False, restart_trace=False, reproducible=None, can_heartbeat=False, program_sd=False):
+def verify(build, profile, version, *, write_report=True, memory_diagnostics=False, worker_stack_bench=False, worker_tls_bench=False, signed_check_bench=False, restart_bench=False, restart_trace=False, reproducible=None, can_heartbeat=False, program_sd=False, cl57=False):
     require(profile in {"headless", "rev12", "rev12-memory-bench", "rev12-tls-bench", "rev12-ota"}, "unknown profile")
     require(version in {"5.3.2", "6.1.1"}, "unvalidated SDK")
     build = Path(build)
@@ -52,6 +52,8 @@ def verify(build, profile, version, *, write_report=True, memory_diagnostics=Fal
     ota = profile == "rev12-ota"
     require(config.get("TV4_CAN_HEARTBEAT", False) == can_heartbeat,
             "CAN heartbeat must match explicit build selection")
+    require(config.get("TV4_CL57_BENCH",False) == cl57 and (not cl57 or can_heartbeat),
+            "CL57 requires the dedicated CAN bench")
     if can_heartbeat:
         require(ota and config.get("ESP_CONSOLE_UART_DEFAULT", False) and
                 not memory_diagnostics and not config.get("APP_REPRODUCIBLE_BUILD", False),
@@ -64,8 +66,12 @@ def verify(build, profile, version, *, write_report=True, memory_diagnostics=Fal
                    if line.split() and " UND " not in line}
         require({"tv4_hmi_can_start", "tv4_hmi_can_online", "board_rev12_select_can"} <= symbols,
                 "CAN adapter missing from hardware bench")
-        require(not symbols.intersection({"twai_transmit", "twai_transmit_v2", "twai_node_transmit"}),
-                "HMI heartbeat profile must not send CAN data frames")
+        transmitters = symbols.intersection({"twai_transmit", "twai_transmit_v2", "twai_node_transmit"})
+        if cl57:
+            require("tv4_cl57_ui_tick" in symbols and transmitters,
+                    "CL57 profile lacks command worker or UI supervision")
+        else:
+            require(not transmitters, "HMI heartbeat profile must not send CAN data frames")
     require(config.get("TV4_PROGRAM_SD", False) == program_sd,
             "microSD viewer must match explicit build selection")
     if program_sd:
@@ -201,6 +207,7 @@ def verify(build, profile, version, *, write_report=True, memory_diagnostics=Fal
         context = json.loads((build / "ota-local/ota_local_context.json").read_text())
         require(context["provisioned"] is False, "CAN bench must not provision OTA trust")
         result["can_heartbeat"] = True
+        if cl57:result["cl57_bench"]=True
     if program_sd:result['program_sd']=True
     if actual_reproducible:result['reproducible_build']=True
     if worker_stack_bench:result['ota_worker_stack_bench']=True
@@ -224,10 +231,11 @@ if __name__ == "__main__":
     parser.add_argument('--restart-bench',action='store_true')
     parser.add_argument('--restart-trace',action='store_true')
     parser.add_argument('--reproducible',action='store_true')
+    parser.add_argument('--cl57',action='store_true')
     parser.add_argument('--can-heartbeat',action='store_true')
     parser.add_argument('--program-sd',action='store_true')
     args=parser.parse_args()
     try:
-        verify(args.build,args.profile,args.sdk,memory_diagnostics=args.memory_diagnostics,worker_stack_bench=args.worker_stack_bench,worker_tls_bench=args.worker_tls_bench,signed_check_bench=args.signed_check_bench,restart_bench=args.restart_bench,restart_trace=args.restart_trace,reproducible=args.reproducible,can_heartbeat=args.can_heartbeat,program_sd=args.program_sd)
+        verify(args.build,args.profile,args.sdk,memory_diagnostics=args.memory_diagnostics,worker_stack_bench=args.worker_stack_bench,worker_tls_bench=args.worker_tls_bench,signed_check_bench=args.signed_check_bench,restart_bench=args.restart_bench,restart_trace=args.restart_trace,reproducible=args.reproducible,can_heartbeat=args.can_heartbeat,program_sd=args.program_sd,cl57=args.cl57)
     except (ValueError, KeyError, OSError, struct.error) as error:
         raise SystemExit(f"Build validation failed: {error}")

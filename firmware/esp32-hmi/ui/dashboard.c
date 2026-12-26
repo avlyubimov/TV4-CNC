@@ -1,4 +1,10 @@
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 #include "dashboard.h"
+#if CONFIG_TV4_CL57_BENCH
+#include "cl57_link.h"
+#endif
 #include "model.h"
 #include "strings.h"
 #include "tools_view.h"
@@ -142,6 +148,11 @@ static void render_event(lv_event_t *ev) {
     }
 }
 bool dashboard_post_event(event_t event) {
+#if CONFIG_TV4_CL57_BENCH
+    if(event==EV_STOP || event==EV_EMERGENCY || event==EV_DISCONNECT ||
+       event==EV_TOUCH_FAULT || event==EV_DISPLAY_FAULT)
+        tv4_cl57_request(CL57_STOP,0);
+#endif
     if(event<EV_STEP || event>EV_ZERO_WORK_ALL) { pending_fault=EV_INVALID_FAULT; dropped_events++; return false; }
     if(used==8) { pending_fault=EV_QUEUE_FAULT; dropped_events++; diag_increment(&diagnostics.record.queue_drops); return false; }
     queue[write_pos]=event; event_ms[write_pos]=lv_tick_get();
@@ -258,6 +269,9 @@ static void nav_event(lv_event_t *event) {
 }
 bool dashboard_set_view(dashboard_view_t requested) {
     if((unsigned)requested>=VIEW_COUNT)return false;
+#if CONFIG_TV4_CL57_BENCH
+    if(view==VIEW_CL57 && requested!=view)tv4_cl57_request(CL57_STOP,0);
+#endif
     pending_view=requested; view_requested=true; return true;
 }
 dashboard_view_t dashboard_get_view(void) { return view; }
@@ -664,11 +678,24 @@ static void create_parts(lv_obj_t *root) {
     parts_dirty=true;
 }
 
+#if CONFIG_TV4_CL57_BENCH
+#include "cl57_view.inc"
+bool dashboard_drive_healthy(void)
+{
+    return model.fault==F_NONE && !model.emergency && model.mode!=FAULT;
+}
+#endif
+
 static void create_settings(lv_obj_t *root) {
     settings_panel=panel(root,89,56,705,347,0x14212b);
     lv_obj_t *title=label(settings_panel,tr(NULL,S_SETTINGS),18,14,665);
     lv_obj_set_style_text_font(title,&tv4_ru_20,0);
     muted(label(settings_panel,tr(NULL,S_SETTINGS_HINT),18,49,665));
+#if CONFIG_TV4_CL57_BENCH
+    lv_obj_t *drive=button(settings_panel,S_CL57_TITLE,-1,18,265,669,64,false);
+    lv_obj_add_flag(drive,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(drive,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_CL57);
+#endif
     const string_id names[]={S_SETTINGS_WIFI,S_FW_TITLE};
     const dashboard_view_t targets[]={VIEW_WIFI,VIEW_FIRMWARE};
     const lv_image_dsc_t *icons[]={&tv4_icon_wifi,&tv4_icon_layers};
@@ -1060,6 +1087,14 @@ static void apply_view(void) {
     lv_obj_add_flag(wifi_panel,LV_OBJ_FLAG_HIDDEN);
     if(view==VIEW_WIFI) { lv_obj_remove_flag(wifi_panel,LV_OBJ_FLAG_HIDDEN);wifi_view_show(); }
     else wifi_view_hide();
+#if CONFIG_TV4_CL57_BENCH
+    if(view!=VIEW_CL57 && drive_panel) {
+        tv4_cl57_request(CL57_STOP,0);
+        lv_obj_delete(drive_panel);
+        drive_panel=NULL;
+    }
+    if(view==VIEW_CL57 && !drive_panel)create_drive(lv_screen_active());
+#endif
     if(view!=VIEW_SETTINGS && settings_panel) { lv_obj_delete(settings_panel);settings_panel=NULL; }
     if(view!=VIEW_FIRMWARE)firmware_view_destroy(&firmware_view);
     if(view==VIEW_SETTINGS && !settings_panel)create_settings(lv_screen_active());
@@ -1536,6 +1571,10 @@ void dashboard_update(void) {
         lv_obj_set_state(diag_toggles[1],LV_STATE_CHECKED,diag_page==DIAG_CAN);
     }
     apply_view();
+#if CONFIG_TV4_CL57_BENCH
+    if(drive_panel)refresh_drive();
+#endif
+
     if(threads_panel && threads_dirty)refresh_threads();
     if(parts_panel && parts_dirty)refresh_parts();
     if(program_panel)update_program_view();
@@ -1596,6 +1635,9 @@ void dashboard_update(void) {
     case FAULT:id=S_FAULT;break;
     default:break;
     }
+#if CONFIG_TV4_CL57_BENCH
+    if(view==VIEW_CL57 && dashboard_drive_healthy())id=S_CL57_TITLE;
+#endif
     lv_label_set_text(status,tr(0,id));
     lv_label_set_text(coordinate_frame,tr(NULL,model.work_frame?S_WORK_FRAME:S_MACHINE_FRAME));
     lv_label_set_text(lv_obj_get_child(frame_control,0),tr(NULL,model.work_frame?S_WORK_TAG:S_MACHINE_TAG));

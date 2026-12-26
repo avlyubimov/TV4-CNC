@@ -16,7 +16,12 @@ case "$program_sd" in 0|1) ;; *) echo 'TV4_PROGRAM_SD must be 0 or 1' >&2; exit 
 if [[ "$program_sd" == 1 && ( "$profile" == headless || "$reproducible" != 0 ) ]]; then
   echo 'microSD preview requires explicit hardware profile and is not in the release configuration' >&2; exit 2
 fi
+cl57="${TV4_CL57_BENCH:-0}"
+case "$cl57" in 0|1) ;; *) echo 'TV4_CL57_BENCH must be 0 or 1' >&2; exit 2 ;; esac
 can_heartbeat="${TV4_CAN_HEARTBEAT:-0}"
+if [[ "$cl57" == 1 && "$can_heartbeat" != 1 ]]; then
+  echo 'CL57 bench requires TV4_CAN_HEARTBEAT=1' >&2; exit 2
+fi
 case "$can_heartbeat" in 0|1) ;; *) echo 'TV4_CAN_HEARTBEAT must be 0 or 1' >&2; exit 2 ;; esac
 if [[ "$can_heartbeat" == 1 && ( "$profile" != rev12-ota || "$memory_diagnostics" != 0 || "$reproducible" != 0 || -n "${TV4_OTA_CONTEXT:-}" ) ]]; then
   echo 'CAN heartbeat belongs to the unprovisioned rev12-ota hardware bench' >&2; exit 2
@@ -86,6 +91,7 @@ if [[ "$mode" == docker ]]; then
     -e "TV4_OTA_RESTART_BENCH=$restart_bench" \
     -e "TV4_OTA_RESTART_TRACE=$restart_trace" \
     -e "TV4_REPRODUCIBLE_BUILD=$reproducible" \
+    -e "TV4_CL57_BENCH=$cl57" \
     -e "TV4_CAN_HEARTBEAT=$can_heartbeat" \
     -e "TV4_PROGRAM_SD=$program_sd" \
     -v "$project_root:/project" -w /project "$image" \
@@ -103,6 +109,7 @@ actual="$(idf.py --version)"
 if [[ "$actual" != "ESP-IDF v$version" ]]; then echo "Wrong SDK: $actual (expected v$version)" >&2; exit 2; fi
 build="$project_root/build-idf-$version-$profile"
 if [[ "$can_heartbeat" == 1 ]]; then build+="-can"; fi
+if [[ "$cl57" == 1 ]]; then build+="-cl57"; fi
 if [[ "$program_sd" == 1 ]]; then build+="-program-sd"; fi
 if [[ "$reproducible" == 1 ]]; then build+="-reproducible"; fi
 if [[ "$memory_diagnostics" == 1 ]]; then build+="-memory-diagnostics"; fi
@@ -125,6 +132,10 @@ can_args=()
 if [[ "$can_heartbeat" == 1 ]]; then
   defaults+=";$project_root/firmware/esp32-hmi/sdkconfig.can-heartbeat"
   can_args+=(--can-heartbeat)
+  if [[ "$cl57" == 1 ]]; then
+    defaults+=";$project_root/firmware/esp32-hmi/sdkconfig.cl57"
+    can_args+=(--cl57)
+  fi
 fi
 reproducible_args=()
 if [[ "$reproducible" == 1 ]]; then

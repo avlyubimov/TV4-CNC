@@ -56,7 +56,11 @@ tv4_bench_vectors:
     .word tv4_bench_fault_entry /* 43: TIM1_CC_IRQHandler */
     .word tv4_bench_fault_entry /* 44: TIM2_IRQHandler */
     .word tv4_bench_fault_entry /* 45: TIM3_IRQHandler */
+#ifdef TV4_CL57_BENCH
+    .word cl57_timer_irq /* 46: TIM4_IRQHandler */
+#else
     .word tv4_bench_fault_entry /* 46: TIM4_IRQHandler */
+#endif
     .word tv4_bench_fault_entry /* 47: I2C1_EV_IRQHandler */
     .word tv4_bench_fault_entry /* 48: I2C1_ER_IRQHandler */
     .word tv4_bench_fault_entry /* 49: I2C2_EV_IRQHandler */

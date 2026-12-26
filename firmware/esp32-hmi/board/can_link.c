@@ -23,6 +23,10 @@ static uint32_t clock_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
+#if CONFIG_TV4_CL57_BENCH
+#include "cl57_link.inc"
+#endif
+
 static void copy_driver_diagnostics(diag_can_snapshot *snapshot, const twai_status_info_t *status)
 {
     switch (status->state) {
@@ -62,7 +66,12 @@ static void worker(void *unused)
                 (void)twai_initiate_recovery();
             else if (status.state == TWAI_STATE_STOPPED)
                 (void)twai_start();
-        } else if (now - previous_poll >= DISCARD_AFTER_MS || status.msgs_to_rx > 1 ||
+        } else if (now - previous_poll >= DISCARD_AFTER_MS || status.msgs_to_rx >
+#if CONFIG_TV4_CL57_BENCH
+                   2 ||
+#else
+                   1 ||
+#endif
                    status.rx_missed_count != dropped || status.rx_overrun_count != overrun) {
             /* Legacy TWAI frames have no receive timestamp. Discard buffered
              * frames after a scheduling stall or RX overflow, never re-age them. */
@@ -72,8 +81,21 @@ static void worker(void *unused)
             overrun = status.rx_overrun_count;
         } else {
             twai_message_t frame;
+#if CONFIG_TV4_CL57_BENCH
+            for(unsigned n=0;n<status.msgs_to_rx;n++) {
+                if(twai_receive(&frame,0)!=ESP_OK || frame.extd || frame.rtr) {
+                    *link=(tv4_can_heartbeat){0};
+                    break;
+                }
+                if(frame.identifier==CL57_STATUS_ID) {
+                    bench_receive(&frame,now);
+                    continue;
+                }
+                if(frame.identifier!=TV4_CAN_HEARTBEAT_ID)continue;
+#else
             if (twai_receive(&frame, 0) == ESP_OK &&
                 !frame.extd && !frame.rtr && frame.identifier == TV4_CAN_HEARTBEAT_ID) {
+#endif
                 if (tv4_can_heartbeat_valid(frame.data, frame.data_length_code)) {
                     diag_increment(&snapshot.diagnostics.heartbeat_frames);
                     tv4_can_heartbeat_observe(link, frame.data[1], now);
@@ -89,6 +111,9 @@ static void worker(void *unused)
             *link = (tv4_can_heartbeat){0};
         xQueueOverwrite(snapshot_queue, &snapshot);
         bool online = tv4_can_heartbeat_online(link, now);
+#if CONFIG_TV4_CL57_BENCH
+        bench_worker_send(online);
+#endif
         if (online != had_link) {
             ESP_LOGI(TAG, "F407 heartbeat %s", online ? "up" : "lost");
             had_link = online;
@@ -100,7 +125,12 @@ static void worker(void *unused)
 
 bool tv4_hmi_can_start(void)
 {
-    /* Normal mode permits ACK, but there is no data transmit path or TX queue. */
+#if CONFIG_TV4_CL57_BENCH
+    reports=xQueueCreateStatic(1,sizeof(cl57_observation),report_storage,&report_state);
+    replies=xQueueCreateStatic(1,sizeof(cl57_reply),reply_storage,&reply_state);
+    if(!reports || !replies)return false;
+#endif
+    /* Both configurations have no driver TX queue. Only the bench can send data. */
     twai_general_config_t general = TWAI_GENERAL_CONFIG_DEFAULT(20, 19, TWAI_MODE_NORMAL);
     general.tx_queue_len = 0;
     general.rx_queue_len = 4;
@@ -111,7 +141,11 @@ bool tv4_hmi_can_start(void)
     };
     const twai_filter_config_t filter = {
         .acceptance_code = (uint32_t)TV4_CAN_HEARTBEAT_ID << 21,
+#if CONFIG_TV4_CL57_BENCH
+        .acceptance_mask = ~(0x7fdu << 21), /* 0x6E0 or 0x6E2 */
+#else
         .acceptance_mask = ~(0x7ffu << 21),
+#endif
         .single_filter = true,
     };
     if (twai_driver_install(&general, &timing, &filter) != ESP_OK)

@@ -209,6 +209,13 @@ jobs:
           assert check['can'] is True and check['motion_outputs'] is False
           assert check['flash_writer'] is False and check['source_dirty'] is False
           PY_CAN
+      - name: Check opt-in CL57 image and dedicated timer vector offline
+        run: |
+          cmake -S firmware/stm32-motion -B build-f407-cl57 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/arm-none-eabi.cmake -DCMAKE_BUILD_TYPE=MinSizeRel \
+            -DTV4_MOTION_BOARD_IMAGE=ON -DTV4_MOTION_BOARD_PROFILE=stm32f407vg-hsi-cl57-bench-v1
+          cmake --build build-f407-cl57
+          cp build-f407-cl57/image-check.json build-motion-evidence/cl57.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

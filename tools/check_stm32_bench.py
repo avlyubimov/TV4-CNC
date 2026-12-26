@@ -14,6 +14,7 @@ FLASH, FLASH_END = 0x08000000, 0x08100000
 SRAM, SRAM_END, CCM, CCM_END = 0x20000000, 0x20020000, 0x10000000, 0x10010000
 PROFILE = 'stm32f407vg-hsi-no-motion-v1'
 CAN_PROFILE = 'stm32f407vg-hsi-can-heartbeat-v1'
+CL57_PROFILE = 'stm32f407vg-hsi-cl57-bench-v1'
 RESERVED = {7, 8, 9, 10, 13, 95}
 
 
@@ -131,7 +132,8 @@ class Elf:
         return self.raw[start:start+length]
 
 
-def inspect(elf_path, binary_path, map_path, *, can_heartbeat=False):
+def inspect(elf_path, binary_path, map_path, *, can_heartbeat=False, cl57=False):
+    require(not cl57 or can_heartbeat, "CL57 must use the CAN link")
     references()
     elf = Elf(elf_path)
     binary = Path(binary_path).read_bytes()
@@ -159,6 +161,8 @@ def inspect(elf_path, binary_path, map_path, *, can_heartbeat=False):
             require(address == 0, 'reserved vector must be zero')
         else:
             expected = elf.symbol('Reset_Handler' if i == 1 else 'SysTick_Handler' if i == 15 else 'tv4_bench_fault_entry')
+            if cl57 and i == 46:
+                expected = elf.symbol('cl57_timer_irq')
             text = elf.section('.text')
             require(address == expected and address & 1 and text['address'] <= (address & ~1) < text['address']+text['size'], 'vector target/Thumb/executable range')
     for name, size in [('.noinit',84),('.ccm_bss',4),('.stacks',5184)]:
@@ -208,12 +212,14 @@ def inspect(elf_path, binary_path, map_path, *, can_heartbeat=False):
     can_symbols = {'tv4_f407_can_start', 'tv4_f407_can_poll', 'can_health'}
     present = can_symbols & elf.symbols.keys()
     require(present == (can_symbols if can_heartbeat else set()), 'wrong CAN heartbeat scope')
+    drive_symbols = {'cl57_timer_irq', 'cl57_board_init', 'cl57_pins_idle', 'cl57_inhibit', 'cl57_diagnostics'}
+    require((drive_symbols & elf.symbols.keys()) == (drive_symbols if cl57 else set()), 'CL57 profile mismatch')
     build = elf.bytes_at(elf.symbol('tv4_bench_build'),104)
     magic, abi, hz, kib, dirty = struct.unpack_from('<5I',build)
     commit = build[20:61].split(b'\0')[0].decode('ascii')
     profile = build[61:101].split(b'\0')[0].decode('ascii')
     require((magic,abi,hz,kib) == (0x54563442,1,16000000,1024) and dirty in (0,1) and
-            re.fullmatch('[0-9a-f]{40}',commit) and build[60] == 0 and profile == (CAN_PROFILE if can_heartbeat else PROFILE),
+            re.fullmatch('[0-9a-f]{40}',commit) and build[60] == 0 and profile == (CL57_PROFILE if cl57 else CAN_PROFILE if can_heartbeat else PROFILE),
             'embedded build identity')
     m = Path(map_path).read_text()
     for name, origin, length in [('FLASH',FLASH,1048576),('SRAM',SRAM,131072),('CCM',CCM,65536)]:
@@ -228,7 +234,7 @@ def inspect(elf_path, binary_path, map_path, *, can_heartbeat=False):
                 hsi_hz=16000000,main_stack_bytes=4096,fault_stack_bytes=1024,guard_bytes=32,
                 sram_static_bytes=data['size']+bss['size']+history['size'],ccm_bytes=4,
                 diagnostic_address=diag['value'],diagnostic_bytes=168,history_address=history['address'],
-                hardware_tested=False,physical_inhibit_verified=False,motion_outputs=False,
+                hardware_tested=False,physical_inhibit_verified=False,motion_outputs=cl57,
                 can=can_heartbeat,flash_writer=False,bootloader_reservation=None,device_access=False,
                 install_authorized=False,binary_release_authorized=False)
 
@@ -257,11 +263,11 @@ def code_check(elf_path,objdump='arm-none-eabi-objdump'):
     return dict(integer_only=True,semihosting=False,main_only_watchdog_feed=True,emergency_fault_stack=True)
 
 
-def build_check(build, *, can_heartbeat=False):
+def build_check(build, *, can_heartbeat=False, cl57=False):
     """Compiler frame budgets and output allowlist, not a measured stack test."""
     build = Path(build)
     files = sorted((build / 'CMakeFiles/tv4_stm32f407_bench.dir').rglob('*.su'))
-    require(len(files) == (6 if can_heartbeat else 5), 'all bench C sources must report stack usage')
+    require(len(files) == (8 if cl57 else 6 if can_heartbeat else 5), 'all bench C sources must report stack usage')
     require(any(path.name.startswith('can_heartbeat.') for path in files) == can_heartbeat,
             'CAN compiler frame report must match profile')
     rows = [line.split('\t') for path in files for line in path.read_text().splitlines()]
@@ -282,6 +288,7 @@ def main():
     p.add_argument('--map',dest='mapfile',type=Path)
     p.add_argument('--references',action='store_true')
     p.add_argument('--can-heartbeat', action='store_true')
+    p.add_argument('--cl57', action='store_true')
     p.add_argument('--build',type=Path,help='also check compiler stack reports and BIN output allowlist')
     p.add_argument('--output',type=Path)
     a = p.parse_args()
@@ -291,10 +298,10 @@ def main():
             result = dict(status='PASS',profile=PROFILE,reference_only=True,device_access=False)
         else:
             require(a.elf and a.binary and a.mapfile,'ELF/BIN/map are all required')
-            result = inspect(a.elf,a.binary,a.mapfile,can_heartbeat=a.can_heartbeat)
+            result = inspect(a.elf,a.binary,a.mapfile,can_heartbeat=a.can_heartbeat,cl57=a.cl57)
             result['code_check'] = code_check(a.elf)
             if a.build:
-                result['build_check'] = build_check(a.build,can_heartbeat=a.can_heartbeat)
+                result['build_check'] = build_check(a.build,can_heartbeat=a.can_heartbeat,cl57=a.cl57)
     except (ValueError,KeyError,IndexError,UnicodeError,struct.error,OSError,subprocess.SubprocessError) as error:
         raise SystemExit('STM32 bench rejected: '+str(error)) from None
     raw = json.dumps(result,indent=2)+'\n'

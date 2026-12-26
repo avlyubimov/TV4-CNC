@@ -141,6 +141,11 @@ jobs:
           set -euo pipefail
           TV4_CAN_HEARTBEAT=1 ./tools/build_idf.sh rev12-ota '${{ matrix.sdk }}' local > build-ci-evidence/can-heartbeat.log 2>&1
           cp 'build-idf-${{ matrix.sdk }}-rev12-ota-can/validation.json' build-ci-evidence/can-heartbeat.json
+      - name: Compile isolated CL57 HMI (no hardware)
+        if: matrix.profile == 'rev12'
+        run: |
+          TV4_CAN_HEARTBEAT=1 TV4_CL57_BENCH=1 TV4_PROGRAM_SD=1 ./tools/build_idf.sh rev12-ota '${{ matrix.sdk }}' local > build-ci-evidence/cl57.log 2>&1
+          cp 'build-idf-${{ matrix.sdk }}-rev12-ota-can-cl57-program-sd/validation.json' build-ci-evidence/cl57.json
       - name: Build microSD program preview (no hardware)
         if: matrix.profile == 'rev12'
         shell: bash
