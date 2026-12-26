@@ -552,14 +552,35 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_PLOT_NEXT);check_dashboard_layout(root);
     assert(has_label(root,"К строке 2") && has_label(root,"G3    X (радиус) 10,000    Z 0,000 мм"));
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PLOT_NEXT)),LV_STATE_DISABLED));
+    assert(has_label(root,"Начало    X (радиус) 0,000    Z 10,000 мм"));
     save_frame("sd-xz-selected-arc");
     touch_plot(root,711,238);
+    assert(has_label(root,tr(NULL,S_PROGRAM_PLOT_LEGEND)));
     assert(has_label(root,tr(NULL,S_PLOT_SOURCE)));
     touch_plot(root,590,209);
     assert(has_label(root,"К строке 2"));
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PLOT_NEXT)),LV_STATE_DISABLED));
     press(root,S_PLOT_PREVIOUS);
     assert(has_label(root,tr(NULL,S_PLOT_SOURCE)));
+    /* A closed path has coincident endpoints. Its on-screen direction must
+     * change with G2/G3 even though the outline and endpoint are identical. */
+    int tip[2]={0};
+    for(unsigned mode=2;mode<=3;mode++) {
+        file=fopen(profile,"wb");assert(file);
+        assert(fprintf(file,"G18 G0 X0 Z10\nG%u X0 Z10 K-10 F0.15\nM30\n",mode)>0 && !fclose(file));
+        press_text(root,"PART.NC");dashboard_update();
+        press(root,S_PROGRAM_PLOT);dashboard_update();
+        press(root,S_PLOT_NEXT);check_dashboard_layout(root);
+        assert(has_label(root,"К строке 2") && has_label(root,"Начало    X (радиус) 0,000    Z 10,000 мм"));
+        save_frame(mode==2?"sd-g2-circle":"sd-g3-circle");
+        /* Leftmost part of the circle around the arrow, excluding the shaft. */
+        for(int y=216;y<256;y++)for(int x=504;x<508;x++) {
+            uint32_t pixel=pixels[y*800+x];
+            if(((pixel>>16)&255)>200 && (pixel&255)<145)
+                tip[mode-2]+=y-236;
+        }
+    }
+    assert(tip[0]>0 && tip[1]<0);
     press(root,S_PROGRAM_BACK_TO_TEXT);
     press_text(root,"PASS_01.NGC");
     dashboard_update();check_dashboard_layout(root);
@@ -666,6 +687,7 @@ static void program_view_preview(lv_obj_t *root) {
     assert(has_label(root,tr(NULL,S_PLOT_SOURCE)));
     touch_plot(root,422,234);
     assert(has_label(root,"К строке 5"));
+    assert(has_label(root,"Начало    X (радиус) 32,000    Z -25,000 мм"));
     save_frame("tv4test-selected");
     press_text(root,"К строке 5");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"G1 X50 Z-30") && has_label(root,"(MICROSD READ OK)"));
@@ -674,6 +696,8 @@ static void program_view_preview(lv_obj_t *root) {
     assert(has_label(root,"К строке 5") && has_label(root,"G1    X (радиус) 25,000    Z -30,000 мм"));
     press(root,S_PLOT_NEXT);
     assert(has_label(root,"К строке 6"));
+    assert(has_label(root,"Начало    X (радиус) 25,000    Z -30,000 мм"));
+    save_frame("sd-xz-rapid");
     press_text(root,"К строке 6");dashboard_update();
     assert(has_label(root,"G0 X66") && !has_label(root,"G1 X50 Z-30"));
     press(root,S_PROGRAM_TEXT_BACK);dashboard_update();

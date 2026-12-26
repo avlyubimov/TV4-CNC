@@ -804,6 +804,28 @@ static void pick_program_move(lv_event_t *event) {
     program_intent=PROGRAM_PICK;
 }
 
+/* Use the central chord of the selected block so a full circle still
+ * indicates direction. Ignore subpixel moves rather than guessing a heading. */
+static void draw_program_direction(lv_layer_t *layer,const lv_area_t *bounds,unsigned first) {
+    unsigned mid=first+(program_selected-first)/2;
+    lv_point_precise_t a=program_plot_points[mid-1].pixel,b=program_plot_points[mid].pixel;
+    int dx=b.x-a.x,dy=b.y-a.y;
+    int span=LV_MAX(LV_ABS(dx),LV_ABS(dy));
+    if(span<10)return;
+    int x=bounds->x1+(a.x+b.x)/2,y=bounds->y1+(a.y+b.y)/2;
+    lv_draw_line_dsc_t arrow;
+    lv_draw_line_dsc_init(&arrow);
+    arrow.width=3;
+    arrow.color=lv_color_hex(0xffc155);
+    arrow.p1.x=x+5*dx/span;
+    arrow.p1.y=y+5*dy/span;
+    for(int side=-1;side<=1;side+=2) {
+        arrow.p2.x=x-(5*dx+side*6*dy)/span;
+        arrow.p2.y=y-(5*dy-side*6*dx)/span;
+        lv_draw_line(layer,&arrow);
+    }
+}
+
 static void draw_program_plot(lv_event_t *event) {
     lv_layer_t *layer=lv_event_get_layer(event);
     lv_area_t bounds;
@@ -830,6 +852,7 @@ static void draw_program_plot(lv_event_t *event) {
             lv_draw_line(layer,&segment);
         }
     }
+    if(program_selected)draw_program_direction(layer,&bounds,first);
 }
 
 static void scale_program_plot(const gcode_plot *plot) {
@@ -871,6 +894,7 @@ static void show_program_target(void);
 static void show_program_plot(const gcode_plot *plot) {
     program_plot_visibility(true);
     lv_label_set_text(program_graph_title,program_name);
+    lv_label_set_text_static(program_graph_legend,tr(NULL,S_PROGRAM_PLOT_LEGEND));
     scale_program_plot(plot);
     program_issue=(program_cursor){0};
     lv_obj_update_flag(program_graph,LV_OBJ_FLAG_HIDDEN,!program_plot_count);
@@ -924,13 +948,19 @@ static void select_program_block(bool next) {
 }
 
 static void show_program_target(void) {
-    if(!program_selected)lv_label_set_text(program_graph_title,program_name);
-    else {
+    if(!program_selected) {
+        lv_label_set_text(program_graph_title,program_name);
+        lv_label_set_text_static(program_graph_legend,tr(NULL,S_PROGRAM_PLOT_LEGEND));
+    } else {
         const gcode_plot_point *target=&program_plot_points[program_selected].source;
         char x[20],z[20];
         format_mm(target->x_um,x,sizeof x);
         format_mm(target->z_um,z,sizeof z);
         lv_label_set_text_fmt(program_graph_title,tr(NULL,S_PLOT_TARGET),(unsigned)target->motion,x,z);
+        const gcode_plot_point *origin=&program_plot_points[program_block_start()-1].source;
+        format_mm(origin->x_um,x,sizeof x);
+        format_mm(origin->z_um,z,sizeof z);
+        lv_label_set_text_fmt(program_graph_legend,tr(NULL,S_PLOT_ORIGIN),x,z);
     }
     lv_obj_invalidate(program_graph);
 }

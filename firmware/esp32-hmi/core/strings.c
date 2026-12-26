@@ -167,7 +167,8 @@ static const char *const ru[S_COUNT]={
  "Найти файл","Поиск в текущей папке","Найти","Снять фильтр","Нет совпадений в этой папке",
  "Имя или расширение · %u/%u","Например, ВАЛ или .NC","Пробел","Фильтр · %s","РУС","ABC",
  "Строка файла","Кадр N","Первый кадр N от 0 до 999999.\nПоиск в первых 64 КиБ файла.",
- "Кадр N%lu отсутствует. Прежняя страница сохранена."};
+ "Кадр N%lu отсутствует. Прежняя страница сохранена.",
+ "Начало    X (радиус) %s    Z %s мм"};
 const char *tr(const char *locale, string_id id) {
     (void)locale; /* Reserved locale interface: all missing locales fall back to RU. */
     return id>=0 && id<S_COUNT ? ru[id] : ru[S_FAULT];
