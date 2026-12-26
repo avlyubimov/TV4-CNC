@@ -530,7 +530,7 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"Команда вне набора · строка 3"));
     assert(!has_label(root,"X (радиус) от 25,000 до 33,000 мм    Z от -30,000 до 2,000 мм") && plot_pixels()==0);
-    assert(has_label(root,tr(NULL,S_PLOT_NO_GRAPH)) && has_label(root,"G81 X15 Z-10 R5"));
+    assert(has_label(root,"Просмотр не поддерживает G81") && has_label(root,"G81 X15 Z-10 R5"));
     assert(!lv_obj_has_state(find_button(root,"К строке 3"),LV_STATE_DISABLED));
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PLOT_NEXT)),LV_STATE_DISABLED));
     save_frame("sd-xz-issue");
@@ -542,6 +542,15 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_PROGRAM_PLOT);dashboard_update();
     press(root,S_PROGRAM_BACK_TO_TEXT);
     assert(has_label(root,"G81 X15 Z-10 R5"));
+    file=fopen(profile,"wb");assert(file);
+    fputs("G0 X2 Z0\nG2 X40 Z0 R1\n",file);assert(!fclose(file));
+    press_text(root,"PART.NC");dashboard_update();
+    press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Проверьте геометрию дуги") && has_label(root,"G2 X40 Z0 R1"));
+    assert(!has_label(root,"Просмотр не поддерживает G81") && plot_pixels()==0);
+    save_frame("sd-xz-arc-error");
+    press_text(root,"К строке 2");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"G2 X40 Z0 R1") && !has_label(root,"G0 X2 Z0"));
     file=fopen(profile,"wb");assert(file);
     fputs("G18 G0 X0 Z10\nG3 X10 Z0 K-10 F0.15\nM30\n",file);
     assert(fclose(file)==0);

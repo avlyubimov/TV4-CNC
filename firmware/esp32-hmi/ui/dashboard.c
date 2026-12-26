@@ -66,7 +66,7 @@ enum { PROGRAM_HISTORY = 16 };
 static lv_obj_t *program_panel,*program_refresh,*program_status_text,*program_title;
 static lv_obj_t *program_show_plot,*program_text_panel,*program_graph_panel,*program_graph_title,*program_graph;
 static bool program_showing_plot,program_at_source;
-static lv_obj_t *program_graph_legend,*program_problem_panel,*program_problem_line,*program_problem_hint;
+static lv_obj_t *program_graph_legend,*program_problem_panel,*program_problem_title,*program_problem_line,*program_problem_hint;
 static program_cursor program_issue;
 enum { PLOT_WIDTH = 399, PLOT_HEIGHT = 159, PLOT_MARGIN = 20 };
 static struct { lv_point_precise_t pixel; gcode_plot_point source; } program_plot_points[GCODE_PLOT_POINTS];
@@ -900,6 +900,15 @@ static void show_program_plot(const gcode_plot *plot) {
     lv_obj_update_flag(program_graph,LV_OBJ_FLAG_HIDDEN,!program_plot_count);
     lv_obj_update_flag(program_graph_legend,LV_OBJ_FLAG_HIDDEN,!program_plot_count);
     lv_obj_update_flag(program_problem_panel,LV_OBJ_FLAG_HIDDEN,program_plot_count>0);
+    static const string_id reason[]={
+        [PLOT_REASON_NONE]=S_PLOT_NO_GRAPH, [PLOT_REASON_CODE]=S_PLOT_CODE,
+        [PLOT_REASON_DUPLICATE]=S_PLOT_DUPLICATE, [PLOT_REASON_NUMBER]=S_PLOT_NUMBER,
+        [PLOT_REASON_CONFLICT]=S_PLOT_CONFLICT, [PLOT_REASON_COMMENT]=S_PLOT_COMMENT,
+        [PLOT_REASON_START]=S_PLOT_START, [PLOT_REASON_ARC]=S_PLOT_ARC,
+        [PLOT_REASON_POINTS]=S_PLOT_POINTS, [PLOT_REASON_LENGTH]=S_PLOT_LENGTH,
+    };
+    if(plot->word[0])lv_label_set_text_fmt(program_problem_title,tr(NULL,reason[plot->reason]),plot->word);
+    else lv_label_set_text_static(program_problem_title,tr(NULL,reason[plot->reason]));
     lv_label_set_text_static(program_problem_line,"");
     lv_label_set_text_static(program_problem_hint,"");
     if(plot->line && plot->line_offset<program_stamp.size &&
@@ -1205,9 +1214,9 @@ static void create_program_view(lv_obj_t *root) {
     program_graph_legend=label(program_graph_panel,tr(NULL,S_PROGRAM_PLOT_LEGEND),12,196,400);
     muted(program_graph_legend);
     program_problem_panel=panel(program_graph_panel,12,29,PLOT_WIDTH,185,0x07131e);
-    lv_obj_t *problem=label(program_problem_panel,tr(NULL,S_PLOT_NO_GRAPH),16,22,365);
-    lv_obj_set_style_text_font(problem,&tv4_ru_20,0);
-    program_problem_line=label(program_problem_panel,"",16,68,365);
+    program_problem_title=label(program_problem_panel,tr(NULL,S_PLOT_NO_GRAPH),16,11,365);
+    lv_obj_set_style_text_font(program_problem_title,&tv4_ru_20,0);
+    program_problem_line=label(program_problem_panel,"",16,76,365);
     lv_label_set_long_mode(program_problem_line,LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_color(program_problem_line,lv_color_hex(0xffc155),0);
     program_problem_hint=label(program_problem_panel,"",16,121,365);

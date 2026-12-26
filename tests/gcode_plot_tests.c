@@ -127,6 +127,27 @@ int main(void) {
     assert(plot.status==GCODE_PLOT_UNSUPPORTED && plot.line==4 && plot.count==0);
     assert(plot.line_offset==strlen("G0 X2 Z0\r\n; comment\r\n\r\n"));
     assert(!strcmp(plot.excerpt,"G81 X2 Z-4 R2"));
+    assert(plot.reason==PLOT_REASON_CODE && !strcmp(plot.word,"G81"));
+    plot=read_text("N20 (G81) g76X4");
+    assert(plot.reason==PLOT_REASON_CODE && !strcmp(plot.word,"g76") && !plot.count);
+    plot=read_text("G 81 X4");
+    assert(plot.reason==PLOT_REASON_CODE && !strcmp(plot.word,"G81"));
+    plot=read_text("M1000000.000000");
+    assert(plot.reason==PLOT_REASON_CODE && !strcmp(plot.word,"M1000000.000000"));
+    plot=read_text("G0 X4 X8 Z0");
+    assert(plot.reason==PLOT_REASON_DUPLICATE && !strcmp(plot.word,"X8"));
+    plot=read_text("G0 X8 Z0 G1");
+    assert(plot.reason==PLOT_REASON_CONFLICT && !strcmp(plot.word,"G1"));
+    plot=read_text("G91 G1 X1");
+    assert(plot.reason==PLOT_REASON_START && !plot.word[0]);
+    plot=read_text("G1 Z-");
+    assert(plot.reason==PLOT_REASON_NUMBER && !strcmp(plot.word,"Z-"));
+    plot=read_text("(broken");
+    assert(plot.reason==PLOT_REASON_COMMENT);
+    plot=read_text("G0 X0 Z0\nG2 X40 Z0 R1");
+    assert(plot.reason==PLOT_REASON_ARC && !plot.count);
+    plot=read_text("G0 X4 Z0\nG1 Z1");
+    assert(plot.reason==PLOT_REASON_NONE && !plot.word[0]);
     plot=read_text("G0 X2 Z0\rG1 X4\rG3 X42 Z-1 I0 K0");
     assert(plot.status==GCODE_PLOT_INVALID && plot.line==3 && plot.line_offset==strlen("G0 X2 Z0\rG1 X4\r"));
     plot=read_text("G1 Z-");
@@ -138,6 +159,7 @@ int main(void) {
     rewind(file);
     gcode_plot_read(file, &plot);
     assert(plot.status == GCODE_PLOT_LIMIT && plot.line == GCODE_PLOT_POINTS+2 && plot.count == 0);
+    assert(plot.reason==PLOT_REASON_POINTS);
     assert(fclose(file) == 0);
 
     file = tmpfile();
