@@ -6,7 +6,8 @@
 
 enum {
     PROGRAM_LIST_CAPACITY = 4, PROGRAM_NAME_SIZE = 64, PROGRAM_DIRECTORY_SIZE = 128,
-    PROGRAM_ROWS = 10, PROGRAM_COLUMNS = 23,
+    PROGRAM_ROWS = 10, PROGRAM_COLUMNS = 23, PROGRAM_FILTER_CHARS = 12,
+    PROGRAM_FILTER_SIZE = PROGRAM_FILTER_CHARS * 2 + 1,
     PROGRAM_ROW_BYTES = 2 * (PROGRAM_COLUMNS - 1) + 1, /* UTF-8 Cyrillic */
 };
 
@@ -31,6 +32,8 @@ typedef struct {
     char name[PROGRAM_NAME_SIZE];
     bool before;
     bool anchor_directory;
+    /* Substring to compare against each eligible entry. Never a path. */
+    char filter[PROGRAM_FILTER_SIZE];
     /* Canonical path relative to the card root. Empty means the root. */
     char directory[PROGRAM_DIRECTORY_SIZE];
     /* A zero line opens a file. A known cursor requires the original stamp. */

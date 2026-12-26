@@ -32,6 +32,33 @@ static int sort_key(int c)
     return 2 * c;
 }
 
+static bool query_valid(const char *filter)
+{
+    if (strnlen(filter, PROGRAM_FILTER_SIZE) == PROGRAM_FILTER_SIZE) return false;
+    unsigned length = 0;
+    int c;
+    while ((c = next_name_character(&filter)) != 0) {
+        if (++length > PROGRAM_FILTER_CHARS || c < 32 || c == 127 || c == '/' || c == '\\')
+            return false;
+    }
+    return true;
+}
+
+/* Compare at character boundaries with the exact folding used for sorting.
+ * No wildcard expansion or directory recursion. */
+static bool name_matches(const char *text, const char *filter)
+{
+    if (!*filter) return true;
+    while (*text) {
+        const char *a = text, *b = filter;
+        while (*a && *b && sort_key(next_name_character(&a)) == sort_key(next_name_character(&b))) {
+            if (!*b) return true;
+        }
+        next_name_character(&text);
+    }
+    return false;
+}
+
 static int name_order(const char *a, const char *b)
 {
     for (;;) {
@@ -144,6 +171,7 @@ static program_status list_files(const char *directory, const program_request *r
     if ((anchored && !(request->anchor_directory ? component_valid(request->name) : file_name_valid(request->name))) ||
         (request->before && !anchored))
         return PROGRAM_FILE_CHANGED;
+    if (!query_valid(request->filter)) return PROGRAM_FILE_CHANGED;
     DIR *dir = opendir(directory);
     if (!dir)
         return PROGRAM_READ_ERROR;
@@ -166,6 +194,7 @@ static program_status list_files(const char *directory, const program_request *r
         if (folder ? !component_valid(entry->d_name) :
                      entry->d_type != DT_REG || !file_name_valid(entry->d_name))
             continue;
+        if (!name_matches(entry->d_name, request->filter)) continue;
         if (folder)
             ++result->list.folders;
         else

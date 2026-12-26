@@ -109,6 +109,22 @@ static bool has_label(lv_obj_t *root,const char *text) {
     for(unsigned i=0;i<lv_obj_get_child_count(root);i++)if(has_label(lv_obj_get_child(root,i),text))return true;
     return false;
 }
+static void file_key(lv_obj_t *root,const char *letter) {
+    unsigned skip=0;
+    lv_obj_t *matrix=find_class(root,&lv_buttonmatrix_class,&skip);
+    assert(matrix);
+    for(unsigned i=0;i<50;i++) {
+        const char *key=lv_buttonmatrix_get_button_text(matrix,i);
+        assert(key);
+        if(!strcmp(key,letter)) {
+            lv_buttonmatrix_set_selected_button(matrix,i);
+            lv_obj_send_event(matrix,LV_EVENT_VALUE_CHANGED,NULL);
+            dashboard_update();check_dashboard_layout(root);
+            return;
+        }
+    }
+    assert(false);
+}
 static void keyboard_press(lv_obj_t *keyboard,const char *key) {
     for(unsigned i=0;i<80;i++) {
         const char *text=lv_keyboard_get_button_text(keyboard,i);if(!text)break;
@@ -757,17 +773,65 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_PROGRAM_FILES_BACK);dashboard_update();
     assert(find_button(root,"/ Проекты") && find_button(root,"FILE_2.NC"));
 
+    /* This folder matches the name but a nonmatching parent must not be scanned recursively. */
+    press(root,S_FILE_SEARCH);
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_FILE_SEARCH_APPLY)),LV_STATE_DISABLED));
+    file_key(root,"F");file_key(root,"I");file_key(root,"L");file_key(root,"E");
+    file_key(root,"_");file_key(root,"1");press(root,S_BACKSPACE);
+    assert(has_label(root,"FILE_"));save_frame("sd-search-keyboard");
+    press(root,S_FILE_SEARCH_APPLY);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Фильтр · FILE_") && !find_button(root,"/ Проекты") && find_button(root,"FILE_3.NC"));
+    assert(has_label(root,tr(NULL,S_PROGRAM_FILES)));
+    press(root,S_PROGRAM_FILES_NEXT);dashboard_update();
+    assert(has_label(root,"Фильтр · FILE_") && find_button(root,"FILE_4.NC") && !find_button(root,"FILE_3.NC"));
+    press(root,S_PROGRAM_FILES_BACK);dashboard_update();check_dashboard_layout(root);
+    assert(find_button(root,"FILE_0.NC") && find_button(root,"FILE_3.NC"));
+    press(root,S_FILE_SEARCH);press(root,S_CLEAR);file_key(root,"X");press(root,S_CANCEL);
+    assert(has_label(root,"Фильтр · FILE_"));
+    unsigned browser_objects=lv_obj_get_child_count(root);
+    press(root,S_FILE_SEARCH);press(root,S_CLEAR);file_key(root,"Y");
+    press(root,S_HOME);
+    assert(dashboard_get_view()==VIEW_HOME && lv_obj_get_child_count(root)==browser_objects);
+    press(root,S_PROGRAM);
+    assert(has_label(root,"Фильтр · FILE_") && find_button(root,"FILE_3.NC"));
+    assert(!has_label(root,tr(NULL,S_FILE_SEARCH_TITLE)));
+    press(root,S_FILE_SEARCH);press(root,S_CLEAR);file_key(root,"Z");file_key(root,"Z");
+    press(root,S_FILE_SEARCH_APPLY);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_FILE_SEARCH_EMPTY)) && !find_button(root,"FILE_0.NC"));
+    save_frame("sd-search-zero");
+    press(root,S_FILE_SEARCH_ALL);dashboard_update();
+    assert(find_button(root,"/ Проекты") && find_button(root,"FILE_0.NC"));
+    press(root,S_FILE_SEARCH);press(root,S_SEARCH_RU);
+    for(unsigned i=0;i<13;i++)file_key(root,"Ё");
+    assert(has_label(root,"Имя или расширение · 12/12"));
+    press(root,S_BACKSPACE);
+    assert(has_label(root,"Имя или расширение · 11/12"));
+    file_key(root,"Ё");
+    assert(has_label(root,"ЁЁЁЁЁЁЁЁЁЁЁЁ") && !has_label(root,"ЁЁЁЁЁЁЁЁЁЁЁЁЁ"));
+    press(root,S_CLEAR);
+    file_key(root,"П");file_key(root,"Р");file_key(root,"О");
+    press(root,S_FILE_SEARCH_APPLY);dashboard_update();
+    assert(find_button(root,"/ Проекты") && !find_button(root,"FILE_0.NC"));
     press_text(root,"/ Проекты");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"/Проекты") && find_button(root,"/ Валы") && !find_button(root,"/ SHORTCUT"));
     press_text(root,"/ Валы");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"/Проекты/Валы") && find_button(root,"Деталь_М10.GCODE"));
+    press(root,S_FILE_SEARCH);
+    file_key(root,"Д");file_key(root,"Е");file_key(root,"Ё");press(root,S_BACKSPACE);
+    file_key(root,"Т");file_key(root,"А");file_key(root,"Л");file_key(root,"Ь");
+    file_key(root,"_");file_key(root,"М");file_key(root,"1");file_key(root,"0");
+    assert(has_label(root,"ДЕТАЛЬ_М10"));
+    save_frame("sd-search-ru");
+    press(root,S_FILE_SEARCH_APPLY);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Фильтр · ДЕТАЛЬ_М10") && find_button(root,"Деталь_М10.GCODE"));
+    save_frame("sd-search-results");
     press_text(root,"Деталь_М10.GCODE");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"G1 Z-40"));
     save_frame("program-folders");
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"X (радиус) от 32,000 до 32,000 мм    Z от -40,000 до 2,000 мм") && plot_pixels()>100);
     assert(unlink(part)==0 && unlink(folder_alias)==0 && rmdir(axle)==0);
-    press(root,S_PROGRAM_SCAN);dashboard_update();
+    press(root,S_FILE_SEARCH_ALL);dashboard_update();
     assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)));
     press(root,S_PROGRAM_PARENT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"/Проекты") && has_label(root,tr(NULL,S_PROGRAM_NONE)));
@@ -783,6 +847,22 @@ static void program_view_preview(lv_obj_t *root) {
     page=(program_request){.kind=PROGRAM_LIST,.name="FILE_4.NC"};
     program_read_files(directory,&page,&report);
     assert(report.status==PROGRAM_OK && report.list.count==4 && report.list.previous);
+    program_request filter={.kind=PROGRAM_LIST,.filter="ЁЛК"};
+    program_result hits;
+    program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_OK && hits.list.count==1 && !strcmp(hits.list.items[0].name,"ёлка.TAP"));
+    strcpy(filter.filter,"елк");program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_OK && !hits.list.count);
+    strcpy(filter.filter,".gCoDe");program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_OK && hits.list.count==1 && !strcmp(hits.list.items[0].name,"вал.gcode"));
+    strcpy(filter.filter,"../");program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_FILE_CHANGED);
+    memset(filter.filter,'A',sizeof(filter.filter));program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_FILE_CHANGED);
+    strcpy(filter.filter,"\xd0");program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_FILE_CHANGED);
+    strcpy(filter.filter,"0123456789012");program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_FILE_CHANGED);
     for(unsigned i=0;i<4;i++) {
         assert(!strcmp(report.list.items[i].name,russian_names[i]));
         assert(unlink(russian_paths[i])==0);
@@ -794,6 +874,10 @@ static void program_view_preview(lv_obj_t *root) {
     }
     press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_LIMIT)));
+    press(root,S_FILE_SEARCH);file_key(root,"0");press(root,S_FILE_SEARCH_APPLY);
+    dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_LIMIT)) && !has_label(root,tr(NULL,S_FILE_SEARCH_EMPTY)));
+    press(root,S_FILE_SEARCH_ALL);dashboard_update();
     for(unsigned i=0;i<257;i++) {
         char ignored[96];snprintf(ignored,sizeof(ignored),"%s/%03u.txt",directory,i);
         assert(unlink(ignored)==0);
