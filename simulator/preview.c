@@ -653,6 +653,36 @@ static void program_view_preview(lv_obj_t *root) {
     program_read_files(directory,&locate,&report);
     assert(report.status==PROGRAM_LINE_MISSING);
     assert(unlink(demo)==0);
+    file=fopen(demo,"wb");assert(file);
+    fputs("\xef\xbb\xbf" "(Проходной резец)\r\nG0 X40 Z2\r\n",file);
+    fputs("G1 Z-10 ; подача\n(Ёж и ёлка)\n(Ø 40 · 25°)\n",file);
+    for(unsigned i=0;i<20;i++)fputs("Ж",file);
+    fputs("\nG1 X20 (фаска)\n",file);
+    assert(fclose(file)==0);
+    press(root,S_PROGRAM_SCAN);dashboard_update();press_text(root,"TV4TEST.NC");dashboard_update();
+    assert(has_label(root,"(Проходной резец)") && has_label(root,"G1 Z-10 ; подача"));
+    assert(has_label(root,"(Ёж и ёлка)") && has_label(root,"(? 40 · 25°)"));
+    assert(has_label(root,"Ж") && has_label(root,"G1 X20 (фаска)"));
+    check_dashboard_layout(root);save_frame("sd-utf8");
+    press(root,S_LINE_SEEK);press_text(root,"7");press(root,S_LINE_OPEN);dashboard_update();
+    assert(has_label(root,"G1 X20 (фаска)") && !has_label(root,"(Ёж и ёлка)"));
+    file=fopen(demo,"wb");assert(file);
+    fputs("\xd0" "G1 Z0\n\xf0\x9f\x93\x8e X5\n",file);
+    assert(!fclose(file));
+    press_text(root,"TV4TEST.NC");dashboard_update();
+    assert(has_label(root,"?G1 Z0") && has_label(root,"? X5"));
+    file=fopen(demo,"wb");assert(file);
+    for(unsigned i=0;i<PROGRAM_ROWS;i++) {
+        for(unsigned j=0;j<19;j++)assert(fputs("Щ",file)>=0);
+    }
+    assert(fputs("ЁЖ\r\nG0 X4 Z5",file)>=0 && !fclose(file));
+    press_text(root,"TV4TEST.NC");dashboard_update();
+    assert(!has_label(root,"ЁЖ"));
+    press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"ЁЖ") && has_label(root,"G0 X4 Z5"));
+    press(root,S_PROGRAM_TEXT_BACK);dashboard_update();
+    assert(!has_label(root,"ЁЖ"));
+    assert(unlink(demo)==0);
     fixture_capacity=0;
     char extra[PROGRAM_LIST_CAPACITY+1][96];
     for(unsigned i=PROGRAM_LIST_CAPACITY+1;i-- > 0;) {

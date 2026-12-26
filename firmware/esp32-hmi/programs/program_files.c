@@ -208,6 +208,31 @@ static program_status locate_line(FILE *file, program_cursor *cursor, uint32_t s
     return size > GCODE_PLOT_BYTES ? PROGRAM_SEARCH_LIMIT : PROGRAM_LINE_MISSING;
 }
 
+/* Store only glyphs in the panel font. Do not feed a re-encoded preview
+ * back to the parser. Invalid prefixes cannot consume following ASCII code. */
+static int preview_char(FILE *file, int first, bool at_start)
+{
+    if (first < 128) return first=='\t' ? ' ' : first;
+    unsigned remaining = first>=0xc2 && first<=0xdf ? 1 :
+                         first>=0xe0 && first<=0xef ? 2 :
+                         first>=0xf0 && first<=0xf4 ? 3 : 0;
+    if (!remaining) return '?';
+    unsigned value = (unsigned)first & (0x3fu >> remaining);
+    for (unsigned i = 0; i < remaining; i++) {
+        int c = fgetc(file);
+        if (c < 0x80 || c > 0xbf) {
+            if (c != EOF && ungetc(c, file) == EOF) return EOF;
+            return '?';
+        }
+        value = (value << 6) | ((unsigned)c & 63u);
+    }
+    if (remaining == 3 || (remaining == 2 && value < 0x800)) return '?';
+    if (at_start && value == 0xfeff) return 0; /* UTF-8 BOM at byte zero only. */
+    if ((value >= 0x0400 && value <= 0x045f) || value == 0xb0 || value == 0xb1 ||
+        value == 0xd7 || value == 0xb7) return (int)value;
+    return '?';
+}
+
 static program_status read_preview(FILE *file, program_cursor cursor, program_result *result)
 {
     if (fseek(file, (long)cursor.offset, SEEK_SET) != 0) return PROGRAM_READ_ERROR;
@@ -216,12 +241,30 @@ static program_status read_preview(FILE *file, program_cursor cursor, program_re
         int c = fgetc(file);
         if (c == EOF) break;
         result->preview.line[row] = cursor.line;
-        unsigned column = 0;
-        while (c != EOF && c != '\n' && c != '\r' && column < PROGRAM_COLUMNS - 1) {
+        char *text = result->preview.rows[row];
+        /* 317 px at 14 px. Conservative glyph advances keep even repeated
+         * wide Cyrillic letters inside one visual row, preserving byte cursors. */
+        unsigned width = 0;
+        bool at_start = !cursor.offset && !row;
+        while (c != EOF && c != '\n' && c != '\r') {
             if (c != '\t' && (c < 32 || c == 127)) return PROGRAM_NOT_TEXT;
-            result->preview.rows[row][column++] = c == '\t' ? ' ' : c > 126 ? '?' : (char)c;
+            unsigned advance = c < 128 ? 14u : 16u;
+            if (width + advance > 317u || (size_t)(text-result->preview.rows[row]) + 2 >= PROGRAM_ROW_BYTES) break;
+            int cp = preview_char(file, c, at_start);
+            at_start = false;
+            if (cp == 0) {
+                c = fgetc(file);
+                continue;
+            }
+            if (cp == EOF) return PROGRAM_READ_ERROR;
+            if (cp >= 128) {
+                *text++ = (char)(0xc0 | (cp >> 6));
+                *text++ = (char)(0x80 | (cp & 63));
+            } else *text++ = (char)cp;
+            width += advance;
             c = fgetc(file);
         }
+        *text = '\0';
         result->preview.count++;
         if (c == '\r') {
             c = fgetc(file);

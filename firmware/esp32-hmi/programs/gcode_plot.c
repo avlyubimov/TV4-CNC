@@ -1,6 +1,7 @@
 #include "gcode_plot.h"
 #include <ctype.h>
 #include <math.h>
+#include <string.h>
 
 _Static_assert(GCODE_PLOT_BYTES <= UINT16_MAX + 1u, "source positions require wider fields");
 
@@ -271,7 +272,9 @@ void gcode_plot_read(FILE *file, gcode_plot *plot) {
         if (ferror(file)) { plot->status = GCODE_PLOT_IO; break; }
         buffer[length] = '\0';
         plot_block block;
-        plot->status = parse_block(buffer, &block);
+        /* A UTF-8 signature is not a G word. Keep physical byte offsets intact. */
+        bool bom = !start && length >= 3 && !memcmp(buffer, "\xef\xbb\xbf", 3);
+        plot->status = parse_block(buffer + (bom ? 3 : 0), &block);
         if (plot->status != GCODE_PLOT_OK) break;
         if (block.delimiter) {
             if (enclosed) break;

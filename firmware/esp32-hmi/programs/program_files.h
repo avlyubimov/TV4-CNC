@@ -7,6 +7,7 @@
 enum {
     PROGRAM_LIST_CAPACITY = 4, PROGRAM_NAME_SIZE = 64, PROGRAM_DIRECTORY_SIZE = 128,
     PROGRAM_ROWS = 10, PROGRAM_COLUMNS = 23,
+    PROGRAM_ROW_BYTES = 2 * (PROGRAM_COLUMNS - 1) + 1, /* UTF-8 Cyrillic */
 };
 
 typedef struct {
@@ -61,7 +62,7 @@ typedef struct {
             program_cursor first, next;
             program_file_stamp stamp;
             uint32_t line[PROGRAM_ROWS];
-            char rows[PROGRAM_ROWS][PROGRAM_COLUMNS];
+            char rows[PROGRAM_ROWS][PROGRAM_ROW_BYTES];
         } preview;
         gcode_plot plot;
     };

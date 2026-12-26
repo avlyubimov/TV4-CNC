@@ -26,6 +26,12 @@ int main(void) {
     assert(plot.points[1].offset == strlen("%\r\nN10 G18 G21 G90 G0 X10 Z2\r\n"));
     assert(plot.points[2].line == 4 && plot.points[2].motion == 1);
     assert(plot.points[3].line == 5 && plot.points[3].motion == 0);
+    plot = read_text("\xef\xbb\xbf" "G0 X30 Z2\r\n(Фаска)\nG1 X20 Z-7 ; Ёж");
+    assert(plot.status==GCODE_PLOT_OK && plot.count==2);
+    assert(plot.points[0].offset==0 && plot.points[1].line==3);
+    assert(plot.points[1].offset==strlen("\xef\xbb\xbf" "G0 X30 Z2\r\n(Фаска)\n"));
+    plot = read_text("G0 X30 Z2\n\xef\xbb\xbf" "G1 Z-5");
+    assert(plot.status==GCODE_PLOT_UNSUPPORTED && plot.line==2 && !plot.count);
     plot = read_text("G0 X1 G20\nZ.5\nG21 G1 X25.3994 F1\nG91 Z.001\n");
     assert(plot.status == GCODE_PLOT_OK && plot.count == 3);
     assert(plot.points[0].x_um == 25400 && plot.points[0].z_um == 12700);
