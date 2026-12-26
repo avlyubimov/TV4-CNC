@@ -14,7 +14,7 @@ typedef struct {
     bool directory;
 } program_item;
 typedef enum {
-    PROGRAM_LIST, PROGRAM_PREVIEW, PROGRAM_PLOT,
+    PROGRAM_LIST, PROGRAM_PREVIEW, PROGRAM_PLOT, PROGRAM_FIND_LINE,
 } program_request_kind;
 typedef struct {
     uint32_t offset;
@@ -33,12 +33,14 @@ typedef struct {
     /* Canonical path relative to the card root. Empty means the root. */
     char directory[PROGRAM_DIRECTORY_SIZE];
     /* A zero line opens a file. A known cursor requires the original stamp. */
+    /* PROGRAM_FIND_LINE uses a physical line and ignores any supplied byte offset. */
     program_cursor cursor;
     program_file_stamp stamp;
 } program_request;
 typedef enum {
     PROGRAM_OK, PROGRAM_UNAVAILABLE, PROGRAM_CARD_ERROR, PROGRAM_READ_ERROR,
     PROGRAM_FILE_CHANGED, PROGRAM_NOT_TEXT, PROGRAM_RESTART_REQUIRED,
+    PROGRAM_LINE_MISSING, PROGRAM_SEARCH_LIMIT,
 } program_status;
 typedef struct {
     program_status status;

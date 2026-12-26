@@ -182,6 +182,32 @@ static program_status list_files(const char *directory, const program_request *r
     return status;
 }
 
+/* Use bounded reads in the storage worker. Count physical lines exactly as the
+ * preview does: CR, LF and CRLF delimit records, display wraps do not. */
+static program_status locate_line(FILE *file, program_cursor *cursor, uint32_t size)
+{
+    uint32_t target = cursor->line, line = 1;
+    if (!target) return PROGRAM_LINE_MISSING;
+    bool after_cr = false;
+    for (uint32_t pos = 0; pos < size && pos < GCODE_PLOT_BYTES; pos++) {
+        int c = fgetc(file);
+        if (c == EOF) return PROGRAM_READ_ERROR;
+        if (after_cr && c == '\n') {
+            after_cr = false;
+            continue;
+        }
+        if (line == target) {
+            cursor->offset = pos;
+            return PROGRAM_OK;
+        }
+        if ((c < 32 && c != '\t' && c != '\r' && c != '\n') || c == 127)
+            return PROGRAM_NOT_TEXT;
+        after_cr = c == '\r';
+        if (after_cr || c == '\n') line++;
+    }
+    return size > GCODE_PLOT_BYTES ? PROGRAM_SEARCH_LIMIT : PROGRAM_LINE_MISSING;
+}
+
 static program_status read_preview(FILE *file, program_cursor cursor, program_result *result)
 {
     if (fseek(file, (long)cursor.offset, SEEK_SET) != 0) return PROGRAM_READ_ERROR;
@@ -238,7 +264,10 @@ static program_status read_program(const char *directory, const program_request 
     if (!file_stamp(path, &stamp)) return PROGRAM_FILE_CHANGED;
     bool plot = request->kind == PROGRAM_PLOT;
     program_cursor cursor = request->cursor;
-    if (cursor.line || plot) {
+    bool find = request->kind == PROGRAM_FIND_LINE;
+    if (find) {
+        if (!same_stamp(stamp, request->stamp)) return PROGRAM_FILE_CHANGED;
+    } else if (cursor.line || plot) {
         if (!same_stamp(stamp, request->stamp) || cursor.offset > stamp.size ||
             cursor.line > cursor.offset + 1) return PROGRAM_FILE_CHANGED;
     } else cursor = (program_cursor){.line = 1};
@@ -258,10 +287,12 @@ static program_status read_program(const char *directory, const program_request 
     } else {
         result->preview.stamp = original;
         strcpy(result->preview.name, name);
-        status = read_preview(file, cursor, result);
+        if (find) status = locate_line(file, &cursor, stamp.size);
+        if (status == PROGRAM_OK) status = read_preview(file, cursor, result);
     }
     if (fclose(file) != 0) return PROGRAM_READ_ERROR;
-    if (status == PROGRAM_OK && (!file_stamp(path, &stamp) || !same_stamp(stamp, original)))
+    if ((status == PROGRAM_OK || status == PROGRAM_LINE_MISSING || status == PROGRAM_SEARCH_LIMIT) &&
+        (!file_stamp(path, &stamp) || !same_stamp(stamp, original)))
         return PROGRAM_FILE_CHANGED;
     return status;
 }
