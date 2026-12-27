@@ -53,11 +53,14 @@ bool __wrap_tool_storage_poll(tool_store_result *result) {
 }
 static const char *program_fixture;
 static bool program_pending;
+static uint64_t fixture_capacity;
 static program_result program_reply;
 bool __wrap_program_storage_available(void) { return program_fixture!=NULL; }
 bool __wrap_program_storage_request(const program_request *request) {
     assert(program_fixture && !program_pending);
     program_read_files(program_fixture,request,&program_reply);
+    if(request->kind==PROGRAM_LIST && program_reply.status==PROGRAM_OK)
+        program_reply.list.card_bytes=fixture_capacity;
     program_pending=true;
     return true;
 }
@@ -105,6 +108,22 @@ static bool has_label(lv_obj_t *root,const char *text) {
     if(lv_obj_check_type(root,&lv_label_class) && !strcmp(lv_label_get_text(root),text))return true;
     for(unsigned i=0;i<lv_obj_get_child_count(root);i++)if(has_label(lv_obj_get_child(root,i),text))return true;
     return false;
+}
+static void file_key(lv_obj_t *root,const char *letter) {
+    unsigned skip=0;
+    lv_obj_t *matrix=find_class(root,&lv_buttonmatrix_class,&skip);
+    assert(matrix);
+    for(unsigned i=0;i<50;i++) {
+        const char *key=lv_buttonmatrix_get_button_text(matrix,i);
+        assert(key);
+        if(!strcmp(key,letter)) {
+            lv_buttonmatrix_set_selected_button(matrix,i);
+            lv_obj_send_event(matrix,LV_EVENT_VALUE_CHANGED,NULL);
+            dashboard_update();check_dashboard_layout(root);
+            return;
+        }
+    }
+    assert(false);
 }
 static void keyboard_press(lv_obj_t *keyboard,const char *key) {
     for(unsigned i=0;i<80;i++) {
@@ -410,6 +429,23 @@ static void part_catalog_preview_ui(lv_obj_t *root) {
     assert(after.tools.revision==before.tools.revision && after.journal.total==before.journal.total);
 }
 
+static void touch_sample(lv_indev_t *input,lv_indev_data_t *data) {
+    *data=*(const lv_indev_data_t *)lv_indev_get_user_data(input);
+}
+static void touch_plot(lv_obj_t *root,int x,int y) {
+    lv_indev_t *input=lv_indev_create();
+    lv_indev_set_type(input,LV_INDEV_TYPE_POINTER);
+    lv_indev_data_t sample={.point={x,y},.state=LV_INDEV_STATE_PRESSED};
+    lv_indev_set_user_data(input,&sample);
+    lv_indev_set_read_cb(input,touch_sample);
+    lv_obj_update_layout(root);
+    lv_indev_read(input);
+    sample.state=LV_INDEV_STATE_RELEASED;
+    lv_indev_read(input);
+    dashboard_update();check_dashboard_layout(root);
+    lv_indev_delete(input);
+}
+
 static void program_view_preview(lv_obj_t *root) {
     char directory[]="/tmp/tv4-program-preview.XXXXXX";
     assert(mkdtemp(directory));
@@ -443,6 +479,7 @@ static void program_view_preview(lv_obj_t *root) {
     program_read_files(directory,&rejected,&report);
     assert(report.status==PROGRAM_FILE_CHANGED);
     program_fixture=directory;
+    fixture_capacity=UINT64_C(15625000)*512;
 
     press(root,S_PROGRAM);
     assert(dashboard_get_view()==VIEW_PROGRAM && find_button(root,tr(NULL,S_PROGRAM_SCAN)));
@@ -450,10 +487,14 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_PROGRAM_SCAN);
     assert(has_label(root,tr(NULL,S_PROGRAM_BUSY)));
     dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"microSD 8,0 ГБ    /    Папок: 0    /    Программ: 4"));
+    save_frame("sd-card-8gb");
     assert(find_button(root,"PASS_01.NGC") && find_button(root,"BINARY.NC"));
     assert(!find_button(root,"settings.txt") && !find_button(root,"/ .HIDDEN") && !find_button(root,"LINK.TAP"));
     press_text(root,"PART.NC");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"G0 X64 Z2"));
+    assert(has_label(root,"Только просмотр    /    62 байт    /    Со строки 1"));
+    save_frame("sd-card-text");
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_PLOT_LEGEND)) && !has_label(root,"G0 X64 Z2"));
     assert(plot_pixels()>200);
@@ -461,18 +502,55 @@ static void program_view_preview(lv_obj_t *root) {
     save_frame("program-xz-plot");
     press(root,S_PROGRAM_BACK_TO_TEXT);
     assert(has_label(root,"G0 X64 Z2"));
+    press(root,S_PROGRAM_PLOT);dashboard_update();
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PLOT_SOURCE)),LV_STATE_DISABLED));
+    press(root,S_PLOT_NEXT);check_dashboard_layout(root);
+    assert(has_label(root,"К строке 3") && has_label(root,"G1    X (радиус) 32,000    Z -25,000 мм"));
+    press(root,S_PLOT_NEXT);check_dashboard_layout(root);
+    assert(has_label(root,"К строке 4") && has_label(root,"G1    X (радиус) 25,000    Z -30,000 мм"));
+    save_frame("sd-xz-block");
+    press(root,S_PLOT_NEXT);
+    assert(has_label(root,"К строке 5") && has_label(root,"G0    X (радиус) 33,000    Z -30,000 мм"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PLOT_NEXT)),LV_STATE_DISABLED));
+    press(root,S_PLOT_PREVIOUS);
+    press_text(root,"К строке 4");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"G1 X50 Z-30") && !has_label(root,"G0 X64 Z2"));
+    save_frame("sd-xz-source");
+    press(root,S_PROGRAM_TEXT_BACK);dashboard_update();
+    assert(has_label(root,"G0 X64 Z2"));
+    press(root,S_PROGRAM_PLOT);dashboard_update();
+    press(root,S_PLOT_NEXT);
     file=fopen(profile,"wb");assert(file);
     fputs("G0 X32 Z2\nG1 Z-25\nG81 X15 Z-10 R5\n",file);
     assert(fclose(file)==0);
-    press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
-    assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)));
+    press_text(root,"К строке 3");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)) && !has_label(root,"G1 Z-25 F0.15"));
     press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
     press_text(root,"PART.NC");dashboard_update();check_dashboard_layout(root);
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"Команда вне набора · строка 3"));
     assert(!has_label(root,"X (радиус) от 25,000 до 33,000 мм    Z от -30,000 до 2,000 мм") && plot_pixels()==0);
+    assert(has_label(root,"Просмотр не поддерживает G81") && has_label(root,"G81 X15 Z-10 R5"));
+    assert(!lv_obj_has_state(find_button(root,"К строке 3"),LV_STATE_DISABLED));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PLOT_NEXT)),LV_STATE_DISABLED));
+    save_frame("sd-xz-issue");
+    press_text(root,"К строке 3");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"G81 X15 Z-10 R5") && !has_label(root,"G0 X32 Z2"));
+    save_frame("sd-xz-issue-text");
+    press(root,S_PROGRAM_TEXT_BACK);dashboard_update();
+    assert(has_label(root,"G0 X32 Z2"));
+    press(root,S_PROGRAM_PLOT);dashboard_update();
     press(root,S_PROGRAM_BACK_TO_TEXT);
     assert(has_label(root,"G81 X15 Z-10 R5"));
+    file=fopen(profile,"wb");assert(file);
+    fputs("G0 X2 Z0\nG2 X40 Z0 R1\n",file);assert(!fclose(file));
+    press_text(root,"PART.NC");dashboard_update();
+    press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Проверьте геометрию дуги") && has_label(root,"G2 X40 Z0 R1"));
+    assert(!has_label(root,"Просмотр не поддерживает G81") && plot_pixels()==0);
+    save_frame("sd-xz-arc-error");
+    press_text(root,"К строке 2");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"G2 X40 Z0 R1") && !has_label(root,"G0 X2 Z0"));
     file=fopen(profile,"wb");assert(file);
     fputs("G18 G0 X0 Z10\nG3 X10 Z0 K-10 F0.15\nM30\n",file);
     assert(fclose(file)==0);
@@ -480,13 +558,83 @@ static void program_view_preview(lv_obj_t *root) {
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"X (радиус) от 0,000 до 10,000 мм    Z от 0,000 до 10,000 мм") && plot_pixels()>200);
     save_frame("program-xz-arc");
+    press(root,S_PLOT_NEXT);check_dashboard_layout(root);
+    assert(has_label(root,"К строке 2") && has_label(root,"G3    X (радиус) 10,000    Z 0,000 мм"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PLOT_NEXT)),LV_STATE_DISABLED));
+    assert(has_label(root,"Начало    X (радиус) 0,000    Z 10,000 мм"));
+    save_frame("sd-xz-selected-arc");
+    touch_plot(root,711,238);
+    assert(has_label(root,tr(NULL,S_PROGRAM_PLOT_LEGEND)));
+    assert(has_label(root,tr(NULL,S_PLOT_SOURCE)));
+    touch_plot(root,590,209);
+    assert(has_label(root,"К строке 2"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PLOT_NEXT)),LV_STATE_DISABLED));
+    press(root,S_PLOT_PREVIOUS);
+    assert(has_label(root,tr(NULL,S_PLOT_SOURCE)));
+    /* A closed path has coincident endpoints. Its on-screen direction must
+     * change with G2/G3 even though the outline and endpoint are identical. */
+    int tip[2]={0};
+    for(unsigned mode=2;mode<=3;mode++) {
+        file=fopen(profile,"wb");assert(file);
+        assert(fprintf(file,"G18 G0 X0 Z10\nG%u X0 Z10 K-10 F0.15\nM30\n",mode)>0 && !fclose(file));
+        press_text(root,"PART.NC");dashboard_update();
+        press(root,S_PROGRAM_PLOT);dashboard_update();
+        press(root,S_PLOT_NEXT);check_dashboard_layout(root);
+        assert(has_label(root,"К строке 2") && has_label(root,"Начало    X (радиус) 0,000    Z 10,000 мм"));
+        save_frame(mode==2?"sd-g2-circle":"sd-g3-circle");
+        /* Leftmost part of the circle around the arrow, excluding the shaft. */
+        for(int y=216;y<256;y++)for(int x=504;x<508;x++) {
+            uint32_t pixel=pixels[y*800+x];
+            if(((pixel>>16)&255)>200 && (pixel&255)<145)
+                tip[mode-2]+=y-236;
+        }
+    }
+    assert(tip[0]>0 && tip[1]<0);
     press(root,S_PROGRAM_BACK_TO_TEXT);
     press_text(root,"PASS_01.NGC");
     dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"(PREVIEW)") && has_label(root,"N10 G21") && has_label(root,"N27 (LINE)"));
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_TEXT_BACK)),LV_STATE_DISABLED));
     save_frame("program-preview");
+    press(root,S_LINE_SEEK);
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_LINE_OPEN)),LV_STATE_DISABLED));
+    press_text(root,"1");press_text(root,"9");press(root,S_BACKSPACE);press_text(root,"7");
+    assert(has_label(root,"17"));save_frame("sd-seek");
+    press(root,S_BY_BLOCK);press(root,S_CLEAR);
+    press_text(root,"0");press_text(root,"0");press_text(root,"1");
+    assert(has_label(root,"001"));press(root,S_CLEAR);
+    press_text(root,"3");press_text(root,"4");check_dashboard_layout(root);
+    save_frame("sd-block");
+    press(root,S_LINE_OPEN);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"N34 (LINE)") && !has_label(root,"N33 (LINE)"));
+    assert(has_label(root,"Только просмотр    /    240 байт    /    Со строки 17"));
+    save_frame("sd-block-result");
+    press(root,S_LINE_SEEK);press(root,S_BY_BLOCK);press_text(root,"0");press(root,S_LINE_OPEN);
+    dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Кадр N0 отсутствует. Прежняя страница сохранена.") && has_label(root,"N34 (LINE)"));
+    press(root,S_PROGRAM_TEXT_BACK);dashboard_update();
+    assert(has_label(root,"(PREVIEW)"));
+    press(root,S_LINE_SEEK);press(root,S_BY_BLOCK);press_text(root,"1");press_text(root,"7");
+    press(root,S_BY_LINE);
+    press(root,S_LINE_OPEN);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"N34 (LINE)") && !has_label(root,"N33 (LINE)"));
+    assert(has_label(root,"Только просмотр    /    240 байт    /    Со строки 17"));
+    save_frame("sd-seek-result");
+    press(root,S_LINE_SEEK);press_text(root,"9");press_text(root,"9");press(root,S_LINE_OPEN);
+    dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Строка 99 отсутствует. Прежняя страница сохранена.") && has_label(root,"N34 (LINE)"));
+    press(root,S_LINE_SEEK);
+    for(unsigned i=0;i<5;i++)press_text(root,"9");
+    assert(has_label(root,tr(NULL,S_LINE_MAX)));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_LINE_OPEN)),LV_STATE_DISABLED));
+    press(root,S_CLEAR);
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_LINE_OPEN)),LV_STATE_DISABLED));
+    press(root,S_CANCEL);
+    assert(has_label(root,"N34 (LINE)"));
+    press(root,S_PROGRAM_TEXT_BACK);dashboard_update();
+    assert(has_label(root,"(PREVIEW)"));
     press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Только просмотр    /    240 байт    /    Со строки 11"));
     assert(has_label(root,"11") && has_label(root,"N28 (LINE)") && !has_label(root,"(PREVIEW)"));
     press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"22") && has_label(root,"N39 (LINE)"));
@@ -504,21 +652,210 @@ static void program_view_preview(lv_obj_t *root) {
     char continued[PROGRAM_COLUMNS];
     memset(continued,'W',sizeof(continued)-1);continued[sizeof(continued)-1]='\0';
     assert(has_label(root,continued) && !has_label(root,"TAIL"));
+    assert(has_label(root,"Просмотр  94%") && has_label(root,"..."));
+    press(root,S_LINE_SEEK);press_text(root,"1");press(root,S_LINE_OPEN);dashboard_update();
+    check_dashboard_layout(root);
+    save_frame("sd-wrapped-selected");
+    touch_plot(root,475,254);
+    assert(find_button(root,tr(NULL,S_PROGRAM_PLOT)));
+    touch_plot(root,479,254);
+    assert(find_button(root,"X/Z · 1"));
     press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"TAIL") && has_label(root,"NEXT") && has_label(root,"END"));
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_TEXT_NEXT)),LV_STATE_DISABLED));
+    assert(has_label(root,"... 1") && has_label(root,tr(NULL,S_PAGE_END)));
     save_frame("program-preview-page-two");
+    press(root,S_PROGRAM_TEXT_BACK);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Просмотр  94%") && !has_label(root,"... 1"));
+    press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();
+    assert(has_label(root,"... 1"));
+    press(root,S_LINE_SEEK);press_text(root,"2");press(root,S_LINE_OPEN);dashboard_update();
+    assert(has_label(root,"NEXT") && !has_label(root,"TAIL") && !has_label(root,"... 1"));
+    press(root,S_LINE_SEEK);press_text(root,"3");press(root,S_LINE_OPEN);dashboard_update();
+    assert(has_label(root,"END") && !has_label(root,"NEXT"));
+    press(root,S_LINE_SEEK);press_text(root,"4");press(root,S_LINE_OPEN);dashboard_update();
+    assert(has_label(root,"Строка 4 отсутствует. Прежняя страница сохранена.") && has_label(root,"END"));
     press_text(root,"BINARY.NC");
     dashboard_update();check_dashboard_layout(root);
+    assert(!has_label(root,tr(NULL,S_PAGE_END)));
     assert(has_label(root,tr(NULL,S_PROGRAM_TEXT_INVALID)));
     assert(unlink(program)==0);
     press_text(root,"PASS_01.NGC");
     dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)) && !find_button(root,"PASS_01.NGC"));
+    file=fopen(program,"wb");assert(file && !fclose(file));
+    press(root,S_PROGRAM_SCAN);dashboard_update();
+    press_text(root,"PASS_01.NGC");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PAGE_EMPTY)) && !has_label(root,tr(NULL,S_PAGE_END)));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_TEXT_NEXT)),LV_STATE_DISABLED));
+    assert(has_label(root,tr(NULL,S_ZERO_BYTES)));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_PLOT)),LV_STATE_DISABLED));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_LINE_SEEK)),LV_STATE_DISABLED));
+    save_frame("sd-empty-program");
+    assert(unlink(program)==0);
     assert(unlink(other)==0 && unlink(alias)==0 && unlink(bad)==0 && unlink(wrapped)==0 &&
            unlink(profile)==0 && rmdir(folder)==0);
     press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
-    assert(has_label(root,tr(NULL,S_PROGRAM_NONE)));
+    assert(has_label(root,"microSD 8,0 ГБ    /    Нет программ .nc, .ngc, .tap, .gcode или папок"));
+    save_frame("sd-card-empty");
+    /* Replay the exact file distributed for the 8 GB card. */
+    char demo[96];
+    snprintf(demo,sizeof(demo),"%s/TV4TEST.NC",directory);
+    FILE *source=fopen(TV4_SD_EXAMPLE,"rb");assert(source);
+    file=fopen(demo,"wb");assert(file);
+    int c;
+    while((c=fgetc(source))!=EOF)assert(fputc(c,file)==c);
+    assert(!ferror(source) && !fclose(source) && !fclose(file));
+    press(root,S_PROGRAM_SCAN);dashboard_update();
+    press_text(root,"TV4TEST.NC");dashboard_update();
+    assert(has_label(root,"(TV4 - PREVIEW ONLY)"));
+    touch_plot(root,482,237);
+    assert(find_button(root,"X/Z · 5"));
+    save_frame("sd-touch-source");
+    press_text(root,"X/Z · 5");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"К строке 5") && has_label(root,"G1    X (радиус) 25,000    Z -30,000 мм"));
+    press(root,S_PROGRAM_BACK_TO_TEXT);
+    touch_plot(root,431,237);
+    assert(find_button(root,tr(NULL,S_PROGRAM_PLOT)));
+    touch_plot(root,491,164);
+    assert(find_button(root,"X/Z · 1"));
+    press_text(root,"X/Z · 1");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Строка 1 без участка X/Z · общий вид") && has_label(root,tr(NULL,S_PLOT_SOURCE)));
+    save_frame("sd-touch-comment");
+    press(root,S_PROGRAM_BACK_TO_TEXT);
+    touch_plot(root,482,164);
+    press(root,S_PROGRAM_PLOT);dashboard_update();
+    press(root,S_PLOT_NEXT);
+    assert(has_label(root,"К строке 4"));
+    press(root,S_PLOT_NEXT);
+    assert(has_label(root,"К строке 5"));
+    touch_plot(root,617,201);
+    assert(has_label(root,"К строке 4"));
+    touch_plot(root,646,276);
+    assert(has_label(root,tr(NULL,S_PLOT_SOURCE)));
+    touch_plot(root,422,234);
+    assert(has_label(root,"К строке 5"));
+    assert(has_label(root,"Начало    X (радиус) 32,000    Z -25,000 мм"));
+    save_frame("tv4test-selected");
+    press_text(root,"К строке 5");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"G1 X50 Z-30") && has_label(root,"(MICROSD READ OK)"));
+    save_frame("tv4test-source");
+    press_text(root,"X/Z · 5");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"К строке 5") && has_label(root,"G1    X (радиус) 25,000    Z -30,000 мм"));
+    press(root,S_PLOT_NEXT);
+    assert(has_label(root,"К строке 6"));
+    assert(has_label(root,"Начало    X (радиус) 25,000    Z -30,000 мм"));
+    save_frame("sd-xz-rapid");
+    press_text(root,"К строке 6");dashboard_update();
+    assert(has_label(root,"G0 X66") && !has_label(root,"G1 X50 Z-30"));
+    press(root,S_PROGRAM_TEXT_BACK);dashboard_update();
+    assert(has_label(root,"G1 X50 Z-30"));
+    touch_plot(root,484,324);
+    assert(find_button(root,tr(NULL,S_PROGRAM_PLOT)));
+    touch_plot(root,483,181);
+    assert(find_button(root,"X/Z · 6"));
+    file=fopen(demo,"ab");assert(file && fputs("; changed\n",file)>=0 && !fclose(file));
+    press_text(root,"X/Z · 6");dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)) && !has_label(root,"G1 X50 Z-30"));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_PLOT)),LV_STATE_DISABLED));
+    assert(unlink(demo)==0);
+
+    /* Seek the final byte of the allowed scan, then stop before a later row.
+     * The worker must derive the cursor itself and reject a stale file. */
+    file=fopen(demo,"wb");assert(file);
+    for(unsigned i=0;i<GCODE_PLOT_BYTES-2u;i++)assert(fputc('A',file)=='A');
+    assert(fputs("\nZ\nTAIL\n",file)>=0 && fclose(file)==0);
+    program_request locate={.kind=PROGRAM_PREVIEW,.name="TV4TEST.NC"};
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_OK);
+    locate.stamp=report.preview.stamp;
+    locate.kind=PROGRAM_FIND_LINE;
+    locate.cursor=(program_cursor){.offset=UINT32_MAX,.line=2};
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_OK && report.preview.first.offset==GCODE_PLOT_BYTES-1);
+    assert(!strcmp(report.preview.rows[0],"Z"));
+    locate.cursor.line=3;
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_SEARCH_LIMIT);
+    file=fopen(demo,"wb");assert(file);
+    for(unsigned i=0;i<GCODE_PLOT_BYTES-4u;i++)assert(fputc('A',file)=='A');
+    assert(fputs("\nN123\n",file)>=0 && !fclose(file));
+    locate=(program_request){.kind=PROGRAM_PREVIEW,.name="TV4TEST.NC"};
+    program_read_files(directory,&locate,&report);assert(report.status==PROGRAM_OK);
+    locate.stamp=report.preview.stamp;
+    locate.kind=PROGRAM_FIND_BLOCK;
+    locate.cursor.line=12;
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_SEARCH_LIMIT);
+    file=fopen(demo,"wb");assert(file && fputs("N200\r\n\r\nM30\n",file)>=0 && !fclose(file));
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_FILE_CHANGED);
+    locate.kind=PROGRAM_PREVIEW;
+    locate.cursor=(program_cursor){0};
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_OK);
+    locate.stamp=report.preview.stamp;
+    locate.kind=PROGRAM_FIND_LINE;
+    locate.cursor.line=2;
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_OK && !report.preview.rows[0][0] && !strcmp(report.preview.rows[1],"M30"));
+    locate.cursor.line=4;
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_LINE_MISSING);
+    assert(unlink(demo)==0);
+    file=fopen(demo,"wb");assert(file);
+    assert(fputs("\xef\xbb\xbfN0G21\r\n;N12\r(N12)\nG1 N12\r\nN12.1\nN120\n"
+                 "N99999999999999999999912\n \tn0012G0 X14\nN12 (REPEAT)\rN999999",file)>=0);
+    assert(!fclose(file));
+    locate=(program_request){.kind=PROGRAM_PREVIEW,.name="TV4TEST.NC"};
+    program_read_files(directory,&locate,&report);assert(report.status==PROGRAM_OK);
+    locate.kind=PROGRAM_FIND_BLOCK;
+    locate.stamp=report.preview.stamp;
+    locate.cursor=(program_cursor){.line=12,.offset=UINT32_MAX};
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_OK && report.preview.first.line==8);
+    assert(strstr(report.preview.rows[0],"n0012G0 X14"));
+    locate.cursor.line=0;
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_OK && report.preview.first.line==1 && report.preview.first.offset==0);
+    locate.cursor.line=999999;
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_OK && report.preview.first.line==10);
+    locate.cursor.line=1;
+    program_read_files(directory,&locate,&report);
+    assert(report.status==PROGRAM_LINE_MISSING);
+    assert(unlink(demo)==0);
+    file=fopen(demo,"wb");assert(file);
+    fputs("\xef\xbb\xbf" "(Проходной резец)\r\nG0 X40 Z2\r\n",file);
+    fputs("G1 Z-10 ; подача\n(Ёж и ёлка)\n(Ø 40 · 25°)\n",file);
+    for(unsigned i=0;i<20;i++)fputs("Ж",file);
+    fputs("\nG1 X20 (фаска)\n",file);
+    assert(fclose(file)==0);
+    press(root,S_PROGRAM_SCAN);dashboard_update();press_text(root,"TV4TEST.NC");dashboard_update();
+    assert(has_label(root,"(Проходной резец)") && has_label(root,"G1 Z-10 ; подача"));
+    assert(has_label(root,"(Ёж и ёлка)") && has_label(root,"(? 40 · 25°)"));
+    assert(has_label(root,"Ж") && has_label(root,"G1 X20 (фаска)"));
+    check_dashboard_layout(root);save_frame("sd-utf8");
+    press(root,S_LINE_SEEK);press_text(root,"7");press(root,S_LINE_OPEN);dashboard_update();
+    assert(has_label(root,"G1 X20 (фаска)") && !has_label(root,"(Ёж и ёлка)"));
+    file=fopen(demo,"wb");assert(file);
+    fputs("\xd0" "G1 Z0\n\xf0\x9f\x93\x8e X5\n",file);
+    assert(!fclose(file));
+    press_text(root,"TV4TEST.NC");dashboard_update();
+    assert(has_label(root,"?G1 Z0") && has_label(root,"? X5"));
+    file=fopen(demo,"wb");assert(file);
+    for(unsigned i=0;i<PROGRAM_ROWS;i++) {
+        for(unsigned j=0;j<19;j++)assert(fputs("Щ",file)>=0);
+    }
+    assert(fputs("ЁЖ\r\nG0 X4 Z5",file)>=0 && !fclose(file));
+    press_text(root,"TV4TEST.NC");dashboard_update();
+    assert(!has_label(root,"ЁЖ"));
+    press(root,S_PROGRAM_TEXT_NEXT);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"ЁЖ") && has_label(root,"G0 X4 Z5"));
+    press(root,S_PROGRAM_TEXT_BACK);dashboard_update();
+    assert(!has_label(root,"ЁЖ"));
+    assert(unlink(demo)==0);
+    fixture_capacity=0;
     char extra[PROGRAM_LIST_CAPACITY+1][96];
     for(unsigned i=PROGRAM_LIST_CAPACITY+1;i-- > 0;) {
         snprintf(extra[i],sizeof(extra[i]),"%s/FILE_%u.NC",directory,i);
@@ -529,9 +866,12 @@ static void program_view_preview(lv_obj_t *root) {
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_FILES_BACK)),LV_STATE_DISABLED));
     press(root,S_PROGRAM_FILES_NEXT);dashboard_update();check_dashboard_layout(root);
     assert(find_button(root,"FILE_4.NC") && !find_button(root,"FILE_0.NC"));
+    assert(has_label(root,"5 из 5"));
+    save_frame("sd-list-final");
     assert(lv_obj_has_state(find_button(root,tr(NULL,S_PROGRAM_FILES_NEXT)),LV_STATE_DISABLED));
     press(root,S_PROGRAM_FILES_BACK);dashboard_update();check_dashboard_layout(root);
     assert(find_button(root,"FILE_0.NC") && find_button(root,"FILE_3.NC"));
+    assert(has_label(root,"1-4 / 5"));
     char jobs[96],axle[128],part[160],folder_alias[128];
     snprintf(jobs,sizeof(jobs),"%s/Проекты",directory);
     snprintf(axle,sizeof(axle),"%s/Валы",jobs);
@@ -551,6 +891,7 @@ static void program_view_preview(lv_obj_t *root) {
     }
     program_request page={.kind=PROGRAM_LIST,.name="Проекты",.anchor_directory=true};
     program_read_files(directory,&page,&report);
+    assert(report.list.folders==1 && report.list.programs==5);
     assert(report.status==PROGRAM_OK && report.list.previous && report.list.next &&
            !report.list.items[0].directory && !strcmp(report.list.items[0].name,"FILE_0.NC"));
 
@@ -560,20 +901,71 @@ static void program_view_preview(lv_obj_t *root) {
     assert(find_button(root,"/ Проекты") && find_button(root,"FILE_2.NC") && !find_button(root,"FILE_3.NC"));
     press(root,S_PROGRAM_FILES_NEXT);dashboard_update();
     assert(find_button(root,"FILE_3.NC") && find_button(root,"FILE_4.NC") && !find_button(root,"/ Проекты"));
+    assert(has_label(root,"5-6 / 6"));
     press(root,S_PROGRAM_FILES_BACK);dashboard_update();
     assert(find_button(root,"/ Проекты") && find_button(root,"FILE_2.NC"));
 
+    /* This folder matches the name but a nonmatching parent must not be scanned recursively. */
+    press(root,S_FILE_SEARCH);
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_FILE_SEARCH_APPLY)),LV_STATE_DISABLED));
+    file_key(root,"F");file_key(root,"I");file_key(root,"L");file_key(root,"E");
+    file_key(root,"_");file_key(root,"1");press(root,S_BACKSPACE);
+    assert(has_label(root,"FILE_"));save_frame("sd-search-keyboard");
+    press(root,S_FILE_SEARCH_APPLY);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Фильтр · FILE_") && !find_button(root,"/ Проекты") && find_button(root,"FILE_3.NC"));
+    assert(has_label(root,tr(NULL,S_PROGRAM_FILES)));
+    press(root,S_PROGRAM_FILES_NEXT);dashboard_update();
+    assert(has_label(root,"Фильтр · FILE_") && find_button(root,"FILE_4.NC") && !find_button(root,"FILE_3.NC"));
+    assert(has_label(root,"5 из 5"));
+    save_frame("sd-list-filter-page");
+    press(root,S_PROGRAM_FILES_BACK);dashboard_update();check_dashboard_layout(root);
+    assert(find_button(root,"FILE_0.NC") && find_button(root,"FILE_3.NC"));
+    press(root,S_FILE_SEARCH);press(root,S_CLEAR);file_key(root,"X");press(root,S_CANCEL);
+    assert(has_label(root,"Фильтр · FILE_"));
+    unsigned browser_objects=lv_obj_get_child_count(root);
+    press(root,S_FILE_SEARCH);press(root,S_CLEAR);file_key(root,"Y");
+    press(root,S_HOME);
+    assert(dashboard_get_view()==VIEW_HOME && lv_obj_get_child_count(root)==browser_objects);
+    press(root,S_PROGRAM);
+    assert(has_label(root,"Фильтр · FILE_") && find_button(root,"FILE_3.NC"));
+    assert(!has_label(root,tr(NULL,S_FILE_SEARCH_TITLE)));
+    press(root,S_FILE_SEARCH);press(root,S_CLEAR);file_key(root,"Z");file_key(root,"Z");
+    press(root,S_FILE_SEARCH_APPLY);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_FILE_SEARCH_EMPTY)) && !find_button(root,"FILE_0.NC"));
+    save_frame("sd-search-zero");
+    press(root,S_FILE_SEARCH_ALL);dashboard_update();
+    assert(find_button(root,"/ Проекты") && find_button(root,"FILE_0.NC"));
+    press(root,S_FILE_SEARCH);press(root,S_SEARCH_RU);
+    for(unsigned i=0;i<13;i++)file_key(root,"Ё");
+    assert(has_label(root,"Имя или расширение · 12/12"));
+    press(root,S_BACKSPACE);
+    assert(has_label(root,"Имя или расширение · 11/12"));
+    file_key(root,"Ё");
+    assert(has_label(root,"ЁЁЁЁЁЁЁЁЁЁЁЁ") && !has_label(root,"ЁЁЁЁЁЁЁЁЁЁЁЁЁ"));
+    press(root,S_CLEAR);
+    file_key(root,"П");file_key(root,"Р");file_key(root,"О");
+    press(root,S_FILE_SEARCH_APPLY);dashboard_update();
+    assert(find_button(root,"/ Проекты") && !find_button(root,"FILE_0.NC"));
     press_text(root,"/ Проекты");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"/Проекты") && find_button(root,"/ Валы") && !find_button(root,"/ SHORTCUT"));
     press_text(root,"/ Валы");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"/Проекты/Валы") && find_button(root,"Деталь_М10.GCODE"));
+    press(root,S_FILE_SEARCH);
+    file_key(root,"Д");file_key(root,"Е");file_key(root,"Ё");press(root,S_BACKSPACE);
+    file_key(root,"Т");file_key(root,"А");file_key(root,"Л");file_key(root,"Ь");
+    file_key(root,"_");file_key(root,"М");file_key(root,"1");file_key(root,"0");
+    assert(has_label(root,"ДЕТАЛЬ_М10"));
+    save_frame("sd-search-ru");
+    press(root,S_FILE_SEARCH_APPLY);dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,"Фильтр · ДЕТАЛЬ_М10") && find_button(root,"Деталь_М10.GCODE"));
+    save_frame("sd-search-results");
     press_text(root,"Деталь_М10.GCODE");dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"G1 Z-40"));
     save_frame("program-folders");
     press(root,S_PROGRAM_PLOT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"X (радиус) от 32,000 до 32,000 мм    Z от -40,000 до 2,000 мм") && plot_pixels()>100);
     assert(unlink(part)==0 && unlink(folder_alias)==0 && rmdir(axle)==0);
-    press(root,S_PROGRAM_SCAN);dashboard_update();
+    press(root,S_FILE_SEARCH_ALL);dashboard_update();
     assert(has_label(root,tr(NULL,S_PROGRAM_CHANGED)));
     press(root,S_PROGRAM_PARENT);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,"/Проекты") && has_label(root,tr(NULL,S_PROGRAM_NONE)));
@@ -589,17 +981,59 @@ static void program_view_preview(lv_obj_t *root) {
     page=(program_request){.kind=PROGRAM_LIST,.name="FILE_4.NC"};
     program_read_files(directory,&page,&report);
     assert(report.status==PROGRAM_OK && report.list.count==4 && report.list.previous);
+    assert(report.list.skipped==5);
+    program_result hits;
+    page=(program_request){.kind=PROGRAM_LIST,.name="ёлка.TAP",.before=true};
+    program_read_files(directory,&page,&hits);
+    assert(hits.status==PROGRAM_OK && hits.list.count==4 && hits.list.skipped==3);
+    assert(hits.list.previous && hits.list.next);
+    program_request filter={.kind=PROGRAM_LIST,.filter="ЁЛК"};
+    program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_OK && hits.list.count==1 && !strcmp(hits.list.items[0].name,"ёлка.TAP"));
+    strcpy(filter.filter,"елк");program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_OK && !hits.list.count);
+    strcpy(filter.filter,".gCoDe");program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_OK && hits.list.count==1 && !strcmp(hits.list.items[0].name,"вал.gcode"));
+    strcpy(filter.filter,"../");program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_FILE_CHANGED);
+    memset(filter.filter,'A',sizeof(filter.filter));program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_FILE_CHANGED);
+    strcpy(filter.filter,"\xd0");program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_FILE_CHANGED);
+    strcpy(filter.filter,"0123456789012");program_read_files(directory,&filter,&hits);
+    assert(hits.status==PROGRAM_FILE_CHANGED);
     for(unsigned i=0;i<4;i++) {
         assert(!strcmp(report.list.items[i].name,russian_names[i]));
         assert(unlink(russian_paths[i])==0);
     }
     for(unsigned i=0;i<=PROGRAM_LIST_CAPACITY;i++)assert(unlink(extra[i])==0);
+    char variants[2][160];
+    for(unsigned i=0;i<2;i++) {
+        snprintf(variants[i],sizeof(variants[i]),"%s/Деталь_латунная_версия_%u.GCODE",directory,i);
+        file=fopen(variants[i],"wb");assert(file);
+        assert(fprintf(file,"(VERSION %u)\n",i)>0 && fclose(file)==0);
+    }
+    press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
+    save_frame("sd-long-names");
+    for(unsigned i=0;i<2;i++) {
+        char caption[80],content[32];
+        snprintf(caption,sizeof(caption),"Деталь_лату...я_версия_%u.GCODE",i);
+        snprintf(content,sizeof(content),"(VERSION %u)",i);
+        press_text(root,caption);dashboard_update();check_dashboard_layout(root);
+        assert(has_label(root,content));
+    }
+    save_frame("sd-long-open");
+    for(unsigned i=0;i<2;i++)assert(unlink(variants[i])==0);
     for(unsigned i=0;i<257;i++) {
         char ignored[96];snprintf(ignored,sizeof(ignored),"%s/%03u.txt",directory,i);
         file=fopen(ignored,"wb");assert(file && fclose(file)==0);
     }
     press(root,S_PROGRAM_SCAN);dashboard_update();check_dashboard_layout(root);
     assert(has_label(root,tr(NULL,S_PROGRAM_LIMIT)));
+    press(root,S_FILE_SEARCH);file_key(root,"0");press(root,S_FILE_SEARCH_APPLY);
+    dashboard_update();check_dashboard_layout(root);
+    assert(has_label(root,tr(NULL,S_PROGRAM_LIMIT)) && !has_label(root,tr(NULL,S_FILE_SEARCH_EMPTY)));
+    press(root,S_FILE_SEARCH_ALL);dashboard_update();
     for(unsigned i=0;i<257;i++) {
         char ignored[96];snprintf(ignored,sizeof(ignored),"%s/%03u.txt",directory,i);
         assert(unlink(ignored)==0);
@@ -782,6 +1216,82 @@ static void ota_preview(lv_obj_t *original) {
     firmware_view_destroy(&view);assert(!view.panel && !view.confirm);ota_fixture=false;
     lv_screen_load(original);lv_obj_delete(screen);
 }
+#if CONFIG_TV4_CL57_BENCH
+#include "cl57_link.h"
+static cl57_status drive_sample;
+static bool drive_connected;
+static cl57_op requested_drive;
+static uint16_t requested_hz;
+bool tv4_cl57_snapshot(cl57_status *sample)
+{
+    *sample=drive_sample;
+    return drive_connected;
+}
+void tv4_cl57_request(cl57_op op,uint16_t hz)
+{
+    requested_drive=op;
+    requested_hz=hz;
+}
+static void drive_preview(lv_obj_t *root)
+{
+    press(root,S_SETTINGS);
+    press(root,S_CL57_TITLE);
+    assert(dashboard_get_view()==VIEW_CL57);
+    assert(has_label(root,tr(NULL,S_CL57_LOST)));
+    assert(lv_obj_has_state(find_button(root,tr(NULL,S_CL57_START)),LV_STATE_DISABLED));
+    save_frame("cl57-offline");
+    drive_connected=true;
+    drive_sample=(cl57_status){.phase=CL57_IDLE};
+    lv_tick_inc(120);
+    dashboard_update();
+    assert(!lv_obj_has_state(find_button(root,tr(NULL,S_CL57_ARM)),LV_STATE_DISABLED));
+    save_frame("cl57-ready");
+    press(root,S_CL57_FORWARD);
+    assert(requested_drive==CL57_FORWARD && requested_hz==400);
+    press(root,S_CL57_ARM);
+    assert(requested_drive==CL57_ARM);
+    drive_sample.phase=CL57_ARMED;
+    lv_tick_inc(120);
+    dashboard_update();
+    assert(!lv_obj_has_state(find_button(root,tr(NULL,S_CL57_START)),LV_STATE_DISABLED));
+    press(root,S_CL57_START);
+    assert(requested_drive==CL57_START && requested_hz==400);
+    press(root,S_CL57_PRESET1000);
+    assert(requested_drive==CL57_KEEP && requested_hz==1000);
+    drive_sample=(cl57_status){.phase=CL57_RUN,.timer=true,.hz=1000,.pulses=4294967295u};
+    lv_tick_inc(120);
+    dashboard_update();
+    check_dashboard_layout(root);
+    save_frame("cl57-running");
+    if(CL57_MAX_HZ>=2000) {
+        press(root,S_CL57_PRESET2000);
+        assert(requested_drive==CL57_KEEP && requested_hz==2000);
+        drive_sample.hz=2000;
+        lv_tick_inc(120);
+        dashboard_update();check_dashboard_layout(root);
+        assert(has_label(root,"Задание   2000 Гц   /   60,00 об/мин"));
+        if(CL57_C3) {
+            press(root,S_CL57_PRESET3000);
+            assert(requested_drive==CL57_KEEP && requested_hz==3000);
+            drive_sample.hz=2994;
+            drive_sample.pulses=12000;
+            lv_tick_inc(120);
+            dashboard_update();check_dashboard_layout(root);
+            assert(has_label(root,"Задание   3000 Гц   /   90,00 об/мин"));
+            assert(has_label(root,"STEP   2994 Гц   /   89,82 об/мин   /   Вперёд"));
+            save_frame("cl57-c3-90");
+        } else save_frame("cl57-c2-60");
+    } else assert(!find_button(root,tr(NULL,S_CL57_PRESET2000)));
+    if(!CL57_C3)assert(!find_button(root,tr(NULL,S_CL57_PRESET3000)));
+    press(root,S_CL57_REVERSE);
+    assert(requested_drive==CL57_REVERSE);
+    press(root,S_CL57_BRAKE);
+    assert(requested_drive==CL57_BRAKE);
+    press(root,S_HOME);
+    assert(requested_drive==CL57_STOP && dashboard_get_view()==VIEW_HOME);
+    drive_connected=false;
+}
+#endif
 static void device_readouts_preview(lv_obj_t *root) {
     dashboard_create(DASHBOARD_DEVICE);
     check_dashboard_layout(root);
@@ -798,6 +1308,9 @@ static void device_readouts_preview(lv_obj_t *root) {
     assert(has_label(root,tr(NULL,S_LINK_UP)) && has_label(root,"24.12.2026"));
     assert(has_label(root,tr(NULL,S_TELEMETRY_UNAVAILABLE)));
     save_frame("device-no-telemetry");
+#if CONFIG_TV4_CL57_BENCH
+    drive_preview(root);
+#endif
 
     press(root,S_X_PLUS);
     press_text(root,"+");

@@ -32,6 +32,33 @@ static int sort_key(int c)
     return 2 * c;
 }
 
+static bool query_valid(const char *filter)
+{
+    if (strnlen(filter, PROGRAM_FILTER_SIZE) == PROGRAM_FILTER_SIZE) return false;
+    unsigned length = 0;
+    int c;
+    while ((c = next_name_character(&filter)) != 0) {
+        if (++length > PROGRAM_FILTER_CHARS || c < 32 || c == 127 || c == '/' || c == '\\')
+            return false;
+    }
+    return true;
+}
+
+/* Compare at character boundaries with the exact folding used for sorting.
+ * No wildcard expansion or directory recursion. */
+static bool name_matches(const char *text, const char *filter)
+{
+    if (!*filter) return true;
+    while (*text) {
+        const char *a = text, *b = filter;
+        while (*a && *b && sort_key(next_name_character(&a)) == sort_key(next_name_character(&b))) {
+            if (!*b) return true;
+        }
+        next_name_character(&text);
+    }
+    return false;
+}
+
 static int name_order(const char *a, const char *b)
 {
     for (;;) {
@@ -144,6 +171,7 @@ static program_status list_files(const char *directory, const program_request *r
     if ((anchored && !(request->anchor_directory ? component_valid(request->name) : file_name_valid(request->name))) ||
         (request->before && !anchored))
         return PROGRAM_FILE_CHANGED;
+    if (!query_valid(request->filter)) return PROGRAM_FILE_CHANGED;
     DIR *dir = opendir(directory);
     if (!dir)
         return PROGRAM_READ_ERROR;
@@ -166,33 +194,153 @@ static program_status list_files(const char *directory, const program_request *r
         if (folder ? !component_valid(entry->d_name) :
                      entry->d_type != DT_REG || !file_name_valid(entry->d_name))
             continue;
+        if (!name_matches(entry->d_name, request->filter)) continue;
+        if (folder)
+            ++result->list.folders;
+        else
+            ++result->list.programs;
         if (anchored) {
             int order = compare_items(entry->d_name, folder, request->name, request->anchor_directory);
-            if (request->before && order >= 0) { result->list.next = true; continue; }
-            if (!request->before && order <= 0) { result->list.previous = true; continue; }
+            if (request->before ? order >= 0 : order <= 0) {
+                result->list.skipped++;
+                if (request->before) result->list.next = true;
+                else result->list.previous = true;
+                continue;
+            }
         }
         keep_item(result, entry->d_name, folder, request->before);
+    }
+    if (request->before) {
+        unsigned total = result->list.folders + result->list.programs;
+        result->list.skipped = total - result->list.skipped - result->list.count;
     }
     if (closedir(dir) != 0)
         status = PROGRAM_READ_ERROR;
     return status;
 }
 
+/* Use bounded reads in the storage worker. Count physical lines exactly as the
+ * preview does: CR, LF and CRLF delimit records, display wraps do not. */
+static program_status locate_line(FILE *file, program_cursor *cursor, uint32_t size, bool block)
+{
+    uint32_t target = cursor->line, line = 1;
+    if ((!target && !block) || (block && target > 999999u)) return PROGRAM_LINE_MISSING;
+    enum { START, BOM_SECOND, BOM_THIRD, NUMBER, SKIP } state = START;
+    uint32_t beginning = 0, value = 0;
+    bool digits = false, after_cr = false;
+    for (uint32_t pos = 0; pos < size && pos < GCODE_PLOT_BYTES; pos++) {
+        int c = fgetc(file);
+        if (c == EOF) return PROGRAM_READ_ERROR;
+        if (after_cr && c == '\n') {
+            after_cr = false;
+            beginning = pos + 1;
+            continue;
+        }
+        if (!block && line == target) {
+            cursor->offset = pos;
+            return PROGRAM_OK;
+        }
+        if ((c < 32 && c != '\t' && c != '\r' && c != '\n') || c == 127)
+            return PROGRAM_NOT_TEXT;
+        after_cr = c == '\r';
+        if (block) {
+            /* Match only an initial N word. A delimiter or actual EOF must
+             * prove the number complete, including at the scan boundary. */
+            if (!pos && c == 0xef) state = BOM_SECOND;
+            else if (state == BOM_SECOND) state = c == 0xbb ? BOM_THIRD : SKIP;
+            else if (state == BOM_THIRD) state = c == 0xbf ? START : SKIP;
+            else if (state == START) {
+                if (c == 'N' || c == 'n') state = NUMBER;
+                else if (c != ' ' && c != '\t') state = SKIP;
+            } else if (state == NUMBER) {
+                if (c >= '0' && c <= '9') {
+                    digits = true;
+                    value = value * 10u + (unsigned)(c - '0');
+                    if (value > target) state = SKIP;
+                } else {
+                    bool boundary = c == ' ' || c == '\t' || after_cr || c == '\n' ||
+                                    c == ';' || c == '(' || (c >= 'A' && c <= 'Z') ||
+                                    (c >= 'a' && c <= 'z');
+                    if (digits && value == target && boundary) goto found;
+                    state = SKIP;
+                }
+            }
+        }
+        if (after_cr || c == '\n') {
+            line++;
+            beginning = pos + 1;
+            state = START;
+            digits = false;
+            value = 0;
+        }
+    }
+    if (size > GCODE_PLOT_BYTES) return PROGRAM_SEARCH_LIMIT;
+    if (!block || !digits || state != NUMBER || value != target) return PROGRAM_LINE_MISSING;
+found:
+    *cursor = (program_cursor){.line = line, .offset = beginning};
+    return PROGRAM_OK;
+}
+
+/* Store only glyphs in the panel font. Do not feed a re-encoded preview
+ * back to the parser. Invalid prefixes cannot consume following ASCII code. */
+static int preview_char(FILE *file, int first, bool at_start)
+{
+    if (first < 128) return first=='\t' ? ' ' : first;
+    unsigned remaining = first>=0xc2 && first<=0xdf ? 1 :
+                         first>=0xe0 && first<=0xef ? 2 :
+                         first>=0xf0 && first<=0xf4 ? 3 : 0;
+    if (!remaining) return '?';
+    unsigned value = (unsigned)first & (0x3fu >> remaining);
+    for (unsigned i = 0; i < remaining; i++) {
+        int c = fgetc(file);
+        if (c < 0x80 || c > 0xbf) {
+            if (c != EOF && ungetc(c, file) == EOF) return EOF;
+            return '?';
+        }
+        value = (value << 6) | ((unsigned)c & 63u);
+    }
+    if (remaining == 3 || (remaining == 2 && value < 0x800)) return '?';
+    if (at_start && value == 0xfeff) return 0; /* UTF-8 BOM at byte zero only. */
+    if ((value >= 0x0400 && value <= 0x045f) || value == 0xb0 || value == 0xb1 ||
+        value == 0xd7 || value == 0xb7) return (int)value;
+    return '?';
+}
+
 static program_status read_preview(FILE *file, program_cursor cursor, program_result *result)
 {
     if (fseek(file, (long)cursor.offset, SEEK_SET) != 0) return PROGRAM_READ_ERROR;
     result->preview.first = cursor;
+    bool wrapped = false;
     for (unsigned row = 0; row < PROGRAM_ROWS; row++) {
         int c = fgetc(file);
         if (c == EOF) break;
         result->preview.line[row] = cursor.line;
-        unsigned column = 0;
-        while (c != EOF && c != '\n' && c != '\r' && column < PROGRAM_COLUMNS - 1) {
+        char *text = result->preview.rows[row];
+        /* 317 px at 14 px. Conservative glyph advances keep even repeated
+         * wide Cyrillic letters inside one visual row, preserving byte cursors. */
+        unsigned width = 0;
+        bool at_start = !cursor.offset && !row;
+        while (c != EOF && c != '\n' && c != '\r') {
             if (c != '\t' && (c < 32 || c == 127)) return PROGRAM_NOT_TEXT;
-            result->preview.rows[row][column++] = c == '\t' ? ' ' : c > 126 ? '?' : (char)c;
+            unsigned advance = c < 128 ? 14u : 16u;
+            if (width + advance > 317u || (size_t)(text-result->preview.rows[row]) + 2 >= PROGRAM_ROW_BYTES) break;
+            int cp = preview_char(file, c, at_start);
+            at_start = false;
+            if (cp == 0) {
+                c = fgetc(file);
+                continue;
+            }
+            if (cp == EOF) return PROGRAM_READ_ERROR;
+            if (cp >= 128) {
+                *text++ = (char)(0xc0 | (cp >> 6));
+                *text++ = (char)(0x80 | (cp & 63));
+            } else *text++ = (char)cp;
+            width += advance;
             c = fgetc(file);
         }
+        *text = '\0';
         result->preview.count++;
+        wrapped = c != EOF && c != '\r' && c != '\n';
         if (c == '\r') {
             c = fgetc(file);
             if (c != EOF && c != '\n' && ungetc(c, file) == EOF) return PROGRAM_READ_ERROR;
@@ -202,7 +350,7 @@ static program_status read_preview(FILE *file, program_cursor cursor, program_re
     }
     long offset = ftell(file);
     if (offset < 0 || offset > INT32_MAX) return PROGRAM_READ_ERROR;
-    result->preview.next = (program_cursor){.offset = (uint32_t)offset, .line = cursor.line};
+    result->preview.next = (program_cursor){.offset = (uint32_t)offset, .line = cursor.line, .continuation = wrapped};
     result->preview.more = fgetc(file) != EOF;
     return ferror(file) ? PROGRAM_READ_ERROR : PROGRAM_OK;
 }
@@ -234,7 +382,10 @@ static program_status read_program(const char *directory, const program_request 
     if (!file_stamp(path, &stamp)) return PROGRAM_FILE_CHANGED;
     bool plot = request->kind == PROGRAM_PLOT;
     program_cursor cursor = request->cursor;
-    if (cursor.line || plot) {
+    bool find = request->kind == PROGRAM_FIND_LINE || request->kind == PROGRAM_FIND_BLOCK;
+    if (find) {
+        if (!same_stamp(stamp, request->stamp)) return PROGRAM_FILE_CHANGED;
+    } else if (cursor.line || plot) {
         if (!same_stamp(stamp, request->stamp) || cursor.offset > stamp.size ||
             cursor.line > cursor.offset + 1) return PROGRAM_FILE_CHANGED;
     } else cursor = (program_cursor){.line = 1};
@@ -254,10 +405,12 @@ static program_status read_program(const char *directory, const program_request 
     } else {
         result->preview.stamp = original;
         strcpy(result->preview.name, name);
-        status = read_preview(file, cursor, result);
+        if (find) status = locate_line(file, &cursor, stamp.size, request->kind == PROGRAM_FIND_BLOCK);
+        if (status == PROGRAM_OK) status = read_preview(file, cursor, result);
     }
     if (fclose(file) != 0) return PROGRAM_READ_ERROR;
-    if (status == PROGRAM_OK && (!file_stamp(path, &stamp) || !same_stamp(stamp, original)))
+    if ((status == PROGRAM_OK || status == PROGRAM_LINE_MISSING || status == PROGRAM_SEARCH_LIMIT) &&
+        (!file_stamp(path, &stamp) || !same_stamp(stamp, original)))
         return PROGRAM_FILE_CHANGED;
     return status;
 }

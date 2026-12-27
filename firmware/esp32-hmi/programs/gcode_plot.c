@@ -1,6 +1,9 @@
 #include "gcode_plot.h"
 #include <ctype.h>
 #include <math.h>
+#include <string.h>
+
+_Static_assert(GCODE_PLOT_BYTES <= UINT16_MAX + 1u, "source positions require wider fields");
 
 enum { BLOCK_BYTES = 160, SCALE = 1000000 };
 enum { AXIS_X = 1, AXIS_Z = 2 };
@@ -75,7 +78,19 @@ static gcode_plot_status m_word(plot_block *block, int code) {
     }
 }
 
-static gcode_plot_status parse_block(const char *p, plot_block *block) {
+static gcode_plot_status reject_word(gcode_plot *plot,const char *word,gcode_plot_reason reason) {
+    plot->reason = reason;
+    unsigned n = 0;
+    plot->word[n++] = *word++;
+    while (space(*word)) word++;
+    while (n < sizeof(plot->word)-1 &&
+           (digit(*word) || *word == '.' || *word == '-' || *word == '+'))
+        plot->word[n++] = *word++;
+    plot->word[n] = 0;
+    return reason == PLOT_REASON_CODE ? GCODE_PLOT_UNSUPPORTED : GCODE_PLOT_INVALID;
+}
+
+static gcode_plot_status parse_block(const char *p, plot_block *block, gcode_plot *plot) {
     *block = (plot_block){.motion_code = -1, .distance_code = -1, .unit_code = -1,
                           .center_code = -1, .lathe_code = -1};
     unsigned seen = 0;
@@ -83,8 +98,11 @@ static gcode_plot_status parse_block(const char *p, plot_block *block) {
         if (space(*p)) { p++; continue; }
         if (*p == ';') break;
         if (*p == '(') {
-            while (*++p && *p != ')') if (*p == '(') return GCODE_PLOT_INVALID;
-            if (!*p) return GCODE_PLOT_INVALID;
+            while (*++p && *p != ')') if (*p == '(') break;
+            if (*p != ')') {
+                plot->reason = PLOT_REASON_COMMENT;
+                return GCODE_PLOT_INVALID;
+            }
             p++;
             continue;
         }
@@ -94,15 +112,16 @@ static gcode_plot_status parse_block(const char *p, plot_block *block) {
             block->delimiter = true;
             break;
         }
+        const char *word = p;
         int letter = toupper((unsigned char)*p++);
         if (letter < 'A' || letter > 'Z') return GCODE_PLOT_UNSUPPORTED;
         if (letter != 'G' && letter != 'M') {
             unsigned bit = 1u << (unsigned)(letter - 'A');
-            if (seen & bit) return GCODE_PLOT_INVALID;
+            if (seen & bit) return reject_word(plot, word, PLOT_REASON_DUPLICATE);
             seen |= bit;
         }
         int64_t value;
-        if (!read_number(&p, &value)) return GCODE_PLOT_INVALID;
+        if (!read_number(&p, &value)) return reject_word(plot, word, PLOT_REASON_NUMBER);
         block->has_word = true;
         switch (letter) {
         case 'X': block->axes |= AXIS_X; block->x_reals = value; break;
@@ -111,24 +130,25 @@ static gcode_plot_status parse_block(const char *p, plot_block *block) {
         case 'K': block->center_axes |= AXIS_Z; block->k_reals = value; break;
         case 'R': block->radius_set = true; block->radius = value; break;
         case 'F': case 'S':
-            if (value < 0) return GCODE_PLOT_INVALID;
+            if (value < 0) return reject_word(plot, word, PLOT_REASON_NUMBER);
             break;
         case 'N': case 'T':
-            if (value < 0 || value % SCALE) return GCODE_PLOT_INVALID;
+            if (value < 0 || value % SCALE) return reject_word(plot, word, PLOT_REASON_NUMBER);
             break;
         case 'G': case 'M': {
             if (letter == 'G' && (value == 90LL * SCALE + SCALE / 10 || value == 91LL * SCALE + SCALE / 10)) {
                 gcode_plot_status status = modal(&block->center_code, (int)(value / SCALE));
-                if (status != GCODE_PLOT_OK) return status;
+                if (status != GCODE_PLOT_OK) return reject_word(plot, word, PLOT_REASON_CONFLICT);
                 break;
             }
-            if (value < 0 || value % SCALE) return GCODE_PLOT_UNSUPPORTED;
+            if (value < 0 || value % SCALE) return reject_word(plot, word, PLOT_REASON_CODE);
             int code = (int)(value / SCALE);
             gcode_plot_status status = letter == 'G' ? g_word(block, code) : m_word(block, code);
-            if (status != GCODE_PLOT_OK) return status;
+            if (status == GCODE_PLOT_INVALID) return reject_word(plot, word, PLOT_REASON_CONFLICT);
+            if (status == GCODE_PLOT_UNSUPPORTED) return reject_word(plot, word, PLOT_REASON_CODE);
             break;
         }
-        default: return GCODE_PLOT_UNSUPPORTED;
+        default: return reject_word(plot, word, PLOT_REASON_CODE);
         }
     }
     return GCODE_PLOT_OK;
@@ -146,11 +166,14 @@ static bool coordinate(int64_t real, int32_t previous, bool relative, bool inche
     return true;
 }
 
-static gcode_plot_status append_point(gcode_plot *plot, int32_t x, int32_t z, bool rapid) {
+static gcode_plot_status append_point(gcode_plot *plot, int32_t x, int32_t z) {
     if (plot->count && plot->points[plot->count-1].x_um == x &&
         plot->points[plot->count-1].z_um == z) return GCODE_PLOT_OK;
-    if (plot->count == GCODE_PLOT_POINTS) return GCODE_PLOT_LIMIT;
-    plot->points[plot->count++] = (gcode_plot_point){x, z, rapid};
+    if (plot->count == GCODE_PLOT_POINTS) {
+        plot->reason = PLOT_REASON_POINTS;
+        return GCODE_PLOT_LIMIT;
+    }
+    plot->points[plot->count++] = (gcode_plot_point){.x_um=x, .z_um=z};
     return GCODE_PLOT_OK;
 }
 
@@ -198,16 +221,19 @@ static gcode_plot_status append_arc(const plot_block *block, const plot_state *s
     if (start->motion == MOTION_CW && sweep >= 0) sweep -= turn;
     if (start->motion == MOTION_CCW && sweep <= 0) sweep += turn;
     unsigned pieces = (unsigned)fmax(1, ceil(fabs(sweep) / (turn / 24) - 1e-9));
-    if (pieces > GCODE_PLOT_POINTS - plot->count) return GCODE_PLOT_LIMIT;
+    if (pieces > GCODE_PLOT_POINTS - plot->count) {
+        plot->reason = PLOT_REASON_POINTS;
+        return GCODE_PLOT_LIMIT;
+    }
     for (unsigned i = 1; i < pieces; i++) {
         double position = angle + sweep * i / pieces;
         double partial_x = cx + radius * sin(position), partial_z = cz + radius * cos(position);
         if (partial_x < INT32_MIN || partial_x > INT32_MAX || partial_z < INT32_MIN || partial_z > INT32_MAX)
             return GCODE_PLOT_LIMIT;
-        status = append_point(plot, (int32_t)llround(partial_x), (int32_t)llround(partial_z), false);
+        status = append_point(plot, (int32_t)llround(partial_x), (int32_t)llround(partial_z));
         if (status != GCODE_PLOT_OK) return status;
     }
-    return append_point(plot, x, z, false);
+    return append_point(plot, x, z);
 }
 
 static gcode_plot_status apply_block(const plot_block *block, plot_state *state, gcode_plot *plot) {
@@ -223,8 +249,11 @@ static gcode_plot_status apply_block(const plot_block *block, plot_state *state,
     bool center = block->center_axes || block->radius_set;
     if (center && !arc) return GCODE_PLOT_INVALID;
     if (!block->axes && !center) return GCODE_PLOT_OK;
-    if (state->motion == MOTION_NONE || (state->relative && state->known_axes != (AXIS_X | AXIS_Z)))
+    if (state->motion == MOTION_NONE) return GCODE_PLOT_UNSUPPORTED;
+    if (state->relative && state->known_axes != (AXIS_X | AXIS_Z)) {
+        plot->reason = PLOT_REASON_START;
         return GCODE_PLOT_UNSUPPORTED;
+    }
 
     int32_t x = state->x, z = state->z;
     unsigned x_divisor = state->diameter_x ? 2 : 1;
@@ -235,32 +264,37 @@ static gcode_plot_status apply_block(const plot_block *block, plot_state *state,
         return GCODE_PLOT_LIMIT;
     gcode_plot_status status = GCODE_PLOT_OK;
     if (arc) {
-        if (state->known_axes != (AXIS_X | AXIS_Z)) return GCODE_PLOT_UNSUPPORTED;
+        if (state->known_axes != (AXIS_X | AXIS_Z)) {
+            plot->reason = PLOT_REASON_START;
+            return GCODE_PLOT_UNSUPPORTED;
+        }
         status = append_arc(block, state, x, z, plot);
+        if (status == GCODE_PLOT_INVALID) plot->reason = PLOT_REASON_ARC;
     }
     state->x = x;
     state->z = z;
     state->known_axes |= block->axes;
     if (arc || state->known_axes != (AXIS_X | AXIS_Z)) return status;
-    return append_point(plot, x, z, state->motion == MOTION_RAPID);
+    return append_point(plot, x, z);
 }
 
 void gcode_plot_read(FILE *file, gcode_plot *plot) {
     *plot = (gcode_plot){.line = 1};
     plot_state state = {0};
     char buffer[BLOCK_BYTES];
-    unsigned length = 0, bytes = 0;
+    unsigned length = 0, bytes = 0, start = 0;
     bool skip_lf = false, enclosed = false, started = false;
     for (;;) {
         int ch = fgetc(file);
         if (ch != EOF && ++bytes > GCODE_PLOT_BYTES) { plot->status = GCODE_PLOT_LIMIT; break; }
         if (skip_lf) {
             skip_lf = false;
-            if (ch == '\n') continue;
+            if (ch == '\n') { start = bytes; continue; }
         }
         if (ch != EOF && ch != '\r' && ch != '\n') {
             if (!ch || length == sizeof(buffer)-1) {
                 plot->status = ch ? GCODE_PLOT_LIMIT : GCODE_PLOT_INVALID;
+                if (ch) plot->reason = PLOT_REASON_LENGTH;
                 break;
             }
             buffer[length++] = (char)ch;
@@ -269,7 +303,9 @@ void gcode_plot_read(FILE *file, gcode_plot *plot) {
         if (ferror(file)) { plot->status = GCODE_PLOT_IO; break; }
         buffer[length] = '\0';
         plot_block block;
-        plot->status = parse_block(buffer, &block);
+        /* A UTF-8 signature is not a G word. Keep physical byte offsets intact. */
+        bool bom = !start && length >= 3 && !memcmp(buffer, "\xef\xbb\xbf", 3);
+        plot->status = parse_block(buffer + (bom ? 3 : 0), &block, plot);
         if (plot->status != GCODE_PLOT_OK) break;
         if (block.delimiter) {
             if (enclosed) break;
@@ -277,12 +313,31 @@ void gcode_plot_read(FILE *file, gcode_plot *plot) {
             enclosed = true;
         }
         started |= block.has_word;
+        unsigned first = plot->count;
         plot->status = apply_block(&block, &state, plot);
+        /* All tessellation points of an arc belong to one source block. */
+        for (unsigned i = first; i < plot->count; i++) {
+            plot->points[i].offset = (uint16_t)start;
+            plot->points[i].line = (uint16_t)plot->line;
+            plot->points[i].motion = (uint8_t)(state.motion - MOTION_RAPID);
+        }
         if (plot->status != GCODE_PLOT_OK || block.stop || ch == EOF) break;
+        start = bytes;
         plot->line++;
         length = 0;
         skip_lf = ch == '\r';
     }
     if (plot->status == GCODE_PLOT_OK && plot->count < 2) plot->status = GCODE_PLOT_EMPTY;
-    if (plot->status != GCODE_PLOT_OK) plot->count = 0;
+    if (plot->status != GCODE_PLOT_OK) {
+        plot->count = 0;
+        plot->line_offset = start;
+        if(plot->status!=GCODE_PLOT_EMPTY && plot->status!=GCODE_PLOT_IO) {
+            unsigned n=length<sizeof(plot->excerpt)?length:sizeof(plot->excerpt)-1;
+            for(unsigned i=0;i<n;i++) {
+                unsigned char c=(unsigned char)buffer[i];
+                plot->excerpt[i]=(c>=32 && c<127)?(char)c:c=='\t'?' ':'?';
+            }
+            plot->excerpt[n]='\0';
+        }
+    }
 }

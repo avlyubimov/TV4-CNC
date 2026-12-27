@@ -48,6 +48,20 @@ config TV4_CAN_HEARTBEAT
         Selects CAN on the shared GPIO19/20 path. Use the separate UART1
         connector for the console. CAN only updates the link indicator.
         Requires the matching F407 bench profile and no connected drives.
+config TV4_CL57_BENCH
+    bool "Isolated CL57 bench with explicit operator commands"
+    depends on TV4_CAN_HEARTBEAT
+    default n
+    help
+        Only for the isolated CL57 fixture with independent stop and no machine connection.
+config TV4_CL57_60RPM
+    bool "Isolated C2 bench, 2000 Hz maximum, matching STM32 C2 required"
+    depends on TV4_CL57_BENCH
+    default n
+config TV4_CL57_90RPM
+    bool "Isolated C3 bench, 3000 Hz nominal maximum, matching STM32 C3 required"
+    depends on TV4_CL57_BENCH && !TV4_CL57_60RPM
+    default n
 config TV4_OTA_MEMORY_DIAGNOSTICS
     bool "Enable finite OTA memory phase tracing (explicit diagnostic build only)"
     depends on TV4_OTA_ENABLED

@@ -10,6 +10,9 @@
 #include "memory_diagnostics.h"
 #if CONFIG_TV4_CAN_HEARTBEAT
 #include "can_link.h"
+#if CONFIG_TV4_CL57_BENCH
+#include "cl57_link.h"
+#endif
 #endif
 #if CONFIG_TV4_OTA_ENABLED
 #define MEMORY_PHASE(phase) ((void)tv4_ota_memory_startup(phase))
@@ -73,7 +76,9 @@ void app_main(void) {
     if(!tv4_ota_service_start())ESP_LOGE(TAG,"OTA worker unavailable");
 #endif
 #if CONFIG_TV4_BOARD_REV12
-#if CONFIG_TV4_CAN_HEARTBEAT
+#if CONFIG_TV4_CL57_BENCH
+    ESP_LOGW(TAG,"CL57 bench: CAN drive controls enabled, isolate machine");
+#elif CONFIG_TV4_CAN_HEARTBEAT
     ESP_LOGW(TAG,"Rev 1.2 bench with CAN heartbeat diagnostics; motion absent");
 #else
     ESP_LOGW(TAG,"Uncommissioned Rev 1.2 display bench profile; CAN and motion absent");
@@ -204,6 +209,10 @@ void app_main(void) {
         dashboard_set_controller_link(tv4_hmi_can_online());
 #endif
         dashboard_update(); lv_timer_handler();
+#if CONFIG_TV4_CL57_BENCH
+        tv4_cl57_ui_tick(dashboard_get_view()==VIEW_CL57,
+            !display_failed && tick_ms()-last_good_touch<100 && dashboard_drive_healthy());
+#endif
 #if CONFIG_TV4_OTA_ENABLED
         tv4_ota_service_health(!display_failed && (uint32_t)(tick_ms()-last_good_touch)<500);
 #endif

@@ -1,4 +1,10 @@
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 #include "dashboard.h"
+#if CONFIG_TV4_CL57_BENCH
+#include "cl57_link.h"
+#endif
 #include "model.h"
 #include "strings.h"
 #include "tools_view.h"
@@ -55,22 +61,45 @@ static part_group parts_group;
 static bool parts_dirty,parts_end_view;
 static profile_outline parts_outline;
 enum { PROGRAM_FILES_BACK = PROGRAM_LIST_CAPACITY + 1, PROGRAM_FILES_NEXT,
-       PROGRAM_TEXT_FIRST, PROGRAM_TEXT_BACK, PROGRAM_TEXT_NEXT, PROGRAM_TOGGLE_PLOT, PROGRAM_PARENT };
+       PROGRAM_TEXT_FIRST, PROGRAM_TEXT_BACK, PROGRAM_TEXT_NEXT, PROGRAM_TOGGLE_PLOT, PROGRAM_PARENT, PROGRAM_SOURCE, PROGRAM_FIND, PROGRAM_OPEN_LINE, PROGRAM_PICK, PROGRAM_ROW_PICK, PROGRAM_SEARCH, PROGRAM_MATCH };
 enum { PROGRAM_HISTORY = 16 };
-static lv_obj_t *program_panel,*program_refresh,*program_status_text,*program_title;
+static lv_obj_t *program_panel,*program_refresh,*program_status_text,*program_title,*program_progress;
 static lv_obj_t *program_show_plot,*program_text_panel,*program_graph_panel,*program_graph_title,*program_graph;
 static bool program_showing_plot;
+static uint32_t program_row_lines[PROGRAM_ROWS],program_source_line,program_tapped_line;
+enum { PROGRAM_ROW_TOP=31, PROGRAM_ROW_STEP=18 };
+static lv_obj_t *program_graph_legend,*program_problem_panel,*program_problem_title,*program_problem_line,*program_problem_hint;
+static program_cursor program_issue;
 enum { PLOT_WIDTH = 399, PLOT_HEIGHT = 159, PLOT_MARGIN = 20 };
-static struct { lv_point_precise_t pixel; bool rapid; } program_plot_points[GCODE_PLOT_POINTS];
-static unsigned program_plot_count;
+static struct { lv_point_precise_t pixel; gcode_plot_point source; } program_plot_points[GCODE_PLOT_POINTS];
+/* Zero is the overview. Other selections are the last point of a block. */
+static unsigned program_plot_count,program_selected,program_pick;
+static unsigned program_block_start(void) {
+    unsigned start=program_selected;
+    while(start>1 && program_plot_points[start-1].source.line==program_plot_points[start].source.line)
+        --start;
+    return start;
+}
+static program_cursor plot_source_cursor(void) {
+    if(!program_selected)return program_issue;
+    const gcode_plot_point *target=&program_plot_points[program_selected].source;
+    return (program_cursor){.offset=target->offset,.line=target->line};
+}
+
 static lv_obj_t *program_buttons[PROGRAM_LIST_CAPACITY],*program_lines[PROGRAM_ROWS],*program_numbers[PROGRAM_ROWS];
 static lv_obj_t *program_pagers[PROGRAM_TEXT_NEXT-PROGRAM_FILES_BACK+1];
-static lv_obj_t *program_parent,*program_location;
+static lv_obj_t *program_parent,*program_location,*program_range;
 static program_item program_items[PROGRAM_LIST_CAPACITY];
 static char program_directory[PROGRAM_DIRECTORY_SIZE],pending_program_directory[PROGRAM_DIRECTORY_SIZE];
 static char program_name[PROGRAM_NAME_SIZE];
 static unsigned program_count,program_history_count,pending_program_action;
 static int program_intent;
+static char program_filter[PROGRAM_FILTER_SIZE],pending_filter[PROGRAM_FILTER_SIZE];
+static lv_obj_t *program_filter_button,*program_find,*line_panel,*line_digits,*line_open,*line_hint;
+static unsigned long requested_line;
+static unsigned line_length;
+static bool by_block;
+static lv_obj_t *seek_modes[2];
 static bool program_busy,program_available,program_list_previous,program_list_next,program_text_next;
 static program_cursor program_first,program_next,program_history[PROGRAM_HISTORY];
 static program_file_stamp program_stamp;
@@ -142,6 +171,11 @@ static void render_event(lv_event_t *ev) {
     }
 }
 bool dashboard_post_event(event_t event) {
+#if CONFIG_TV4_CL57_BENCH
+    if(event==EV_STOP || event==EV_EMERGENCY || event==EV_DISCONNECT ||
+       event==EV_TOUCH_FAULT || event==EV_DISPLAY_FAULT)
+        tv4_cl57_request(CL57_STOP,0);
+#endif
     if(event<EV_STEP || event>EV_ZERO_WORK_ALL) { pending_fault=EV_INVALID_FAULT; dropped_events++; return false; }
     if(used==8) { pending_fault=EV_QUEUE_FAULT; dropped_events++; diag_increment(&diagnostics.record.queue_drops); return false; }
     queue[write_pos]=event; event_ms[write_pos]=lv_tick_get();
@@ -258,6 +292,9 @@ static void nav_event(lv_event_t *event) {
 }
 bool dashboard_set_view(dashboard_view_t requested) {
     if((unsigned)requested>=VIEW_COUNT)return false;
+#if CONFIG_TV4_CL57_BENCH
+    if(view==VIEW_CL57 && requested!=view)tv4_cl57_request(CL57_STOP,0);
+#endif
     pending_view=requested; view_requested=true; return true;
 }
 dashboard_view_t dashboard_get_view(void) { return view; }
@@ -664,11 +701,24 @@ static void create_parts(lv_obj_t *root) {
     parts_dirty=true;
 }
 
+#if CONFIG_TV4_CL57_BENCH
+#include "cl57_view.inc"
+bool dashboard_drive_healthy(void)
+{
+    return model.fault==F_NONE && !model.emergency && model.mode!=FAULT;
+}
+#endif
+
 static void create_settings(lv_obj_t *root) {
     settings_panel=panel(root,89,56,705,347,0x14212b);
     lv_obj_t *title=label(settings_panel,tr(NULL,S_SETTINGS),18,14,665);
     lv_obj_set_style_text_font(title,&tv4_ru_20,0);
     muted(label(settings_panel,tr(NULL,S_SETTINGS_HINT),18,49,665));
+#if CONFIG_TV4_CL57_BENCH
+    lv_obj_t *drive=button(settings_panel,S_CL57_TITLE,-1,18,265,669,64,false);
+    lv_obj_add_flag(drive,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(drive,nav_event,LV_EVENT_CLICKED,(void *)(uintptr_t)VIEW_CL57);
+#endif
     const string_id names[]={S_SETTINGS_WIFI,S_FW_TITLE};
     const dashboard_view_t targets[]={VIEW_WIFI,VIEW_FIRMWARE};
     const lv_image_dsc_t *icons[]={&tv4_icon_wifi,&tv4_icon_layers};
@@ -714,25 +764,101 @@ static void program_plot_visibility(bool show) {
                             tr(NULL,show?S_PROGRAM_BACK_TO_TEXT:S_PROGRAM_PLOT));
 }
 
+/* Work in screen pixels. Compare the projection onto each finite segment,
+ * so an extension beyond an endpoint cannot steal the touch from a nearby arc. */
+static int plot_distance(unsigned index,int x,int y) {
+    const lv_point_precise_t p=program_plot_points[index-1].pixel;
+    const lv_point_precise_t q=program_plot_points[index].pixel;
+    int dx=(int)q.x-(int)p.x,dy=(int)q.y-(int)p.y;
+    int rx=x-(int)p.x,ry=y-(int)p.y;
+    int square=dx*dx+dy*dy;
+    int dot=rx*dx+ry*dy;
+    if(dot<=0)return rx*rx+ry*ry; /* Also handles a subpixel segment. */
+    if(dot>=square)return (rx-dx)*(rx-dx)+(ry-dy)*(ry-dy);
+    int64_t cross=(int64_t)rx*dy-(int64_t)ry*dx;
+    return (int)((cross*cross+square/2)/square);
+}
+
+static unsigned program_block_end(unsigned point) {
+    while(point && point+1<program_plot_count &&
+          program_plot_points[point+1].source.line==program_plot_points[point].source.line)
+        ++point;
+    return point;
+}
+
+static void pick_program_move(lv_event_t *event) {
+    if(program_busy || !program_showing_plot || !program_plot_count)return;
+    lv_indev_t *touch=lv_event_get_indev(event);
+    if(!touch || lv_indev_get_type(touch)!=LV_INDEV_TYPE_POINTER)return;
+    lv_point_t where;
+    lv_area_t area;
+    lv_indev_get_point(touch,&where);
+    lv_obj_get_coords(program_graph,&area);
+    if(where.x<area.x1 || where.x>area.x2 || where.y<area.y1 || where.y>area.y2)return;
+    int best=16*16+1;
+    unsigned selected=0;
+    for(unsigned i=1;i<program_plot_count;i++) {
+        int score=plot_distance(i,where.x-area.x1,where.y-area.y1);
+        if(score<best) {best=score;selected=i;}
+    }
+    /* Empty space restores the overview. Arc fragments form one move. */
+    program_pick=program_block_end(selected);
+    program_intent=PROGRAM_PICK;
+}
+
+/* Use the central chord of the selected block so a full circle still
+ * indicates direction. Ignore subpixel moves rather than guessing a heading. */
+static void draw_program_direction(lv_layer_t *layer,const lv_area_t *bounds,unsigned first) {
+    unsigned mid=first+(program_selected-first)/2;
+    lv_point_precise_t a=program_plot_points[mid-1].pixel,b=program_plot_points[mid].pixel;
+    int dx=b.x-a.x,dy=b.y-a.y;
+    int span=LV_MAX(LV_ABS(dx),LV_ABS(dy));
+    if(span<10)return;
+    int x=bounds->x1+(a.x+b.x)/2,y=bounds->y1+(a.y+b.y)/2;
+    lv_draw_line_dsc_t arrow;
+    lv_draw_line_dsc_init(&arrow);
+    arrow.width=3;
+    arrow.color=lv_color_hex(0xffc155);
+    arrow.p1.x=x+5*dx/span;
+    arrow.p1.y=y+5*dy/span;
+    for(int side=-1;side<=1;side+=2) {
+        arrow.p2.x=x-(5*dx+side*6*dy)/span;
+        arrow.p2.y=y-(5*dy-side*6*dx)/span;
+        lv_draw_line(layer,&arrow);
+    }
+}
+
 static void draw_program_plot(lv_event_t *event) {
     lv_layer_t *layer=lv_event_get_layer(event);
     lv_area_t bounds;
     lv_obj_get_coords(program_graph,&bounds);
     lv_draw_line_dsc_t segment;
     lv_draw_line_dsc_init(&segment);
-    for(unsigned i=1;i<program_plot_count;i++) {
-        bool rapid=program_plot_points[i].rapid;
-        segment.color=lv_color_hex(rapid?0x8ca0b3:0x44caff);
-        segment.width=rapid?1:2;
-        segment.p1=program_plot_points[i-1].pixel;
-        segment.p2=program_plot_points[i].pixel;
-        segment.p1.x+=bounds.x1;segment.p2.x+=bounds.x1;
-        segment.p1.y+=bounds.y1;segment.p2.y+=bounds.y1;
-        lv_draw_line(layer,&segment);
+    /* Paint the selected block last, including coincident return paths. */
+    unsigned first=program_block_start();
+    for(unsigned pass=0;pass<(program_selected?2u:1u);pass++) {
+        for(unsigned i=1;i<program_plot_count;i++) {
+            bool selected=i>=first && i<=program_selected;
+            if(selected!=(pass==1))continue;
+            bool rapid=program_plot_points[i].source.motion==0;
+            segment.color=lv_color_hex(rapid?0x8ca0b3:0x44caff);
+            segment.width=rapid?1:2;
+            if(selected) {
+                segment.color=lv_color_hex(0xffc155);
+                segment.width=4;
+            }
+            segment.p1=program_plot_points[i-1].pixel;
+            segment.p2=program_plot_points[i].pixel;
+            segment.p1.x+=bounds.x1;segment.p2.x+=bounds.x1;
+            segment.p1.y+=bounds.y1;segment.p2.y+=bounds.y1;
+            lv_draw_line(layer,&segment);
+        }
     }
+    if(program_selected)draw_program_direction(layer,&bounds,first);
 }
 
 static void scale_program_plot(const gcode_plot *plot) {
+    program_selected=0;
     program_plot_count=plot->count;
     if(!plot->count)return;
     int32_t x_min=plot->points[0].x_um,x_max=x_min,z_min=plot->points[0].z_um,z_max=z_min;
@@ -761,14 +887,48 @@ static void scale_program_plot(const gcode_plot *plot) {
         gcode_plot_point point=plot->points[i];
         program_plot_points[i].pixel.x=left+(int)(((int64_t)point.z_um-z_min)*scale_pixels/scale_span);
         program_plot_points[i].pixel.y=top+(int)(((int64_t)x_max-point.x_um)*scale_pixels/scale_span);
-        program_plot_points[i].rapid=point.rapid;
+        program_plot_points[i].source=point;
     }
 }
+
+static void show_program_target(void);
 
 static void show_program_plot(const gcode_plot *plot) {
     program_plot_visibility(true);
     lv_label_set_text(program_graph_title,program_name);
+    lv_label_set_text_static(program_graph_legend,tr(NULL,S_PROGRAM_PLOT_LEGEND));
     scale_program_plot(plot);
+    program_issue=(program_cursor){0};
+    lv_obj_update_flag(program_graph,LV_OBJ_FLAG_HIDDEN,!program_plot_count);
+    lv_obj_update_flag(program_graph_legend,LV_OBJ_FLAG_HIDDEN,!program_plot_count);
+    lv_obj_update_flag(program_problem_panel,LV_OBJ_FLAG_HIDDEN,program_plot_count>0);
+    static const string_id reason[]={
+        [PLOT_REASON_NONE]=S_PLOT_NO_GRAPH, [PLOT_REASON_CODE]=S_PLOT_CODE,
+        [PLOT_REASON_DUPLICATE]=S_PLOT_DUPLICATE, [PLOT_REASON_NUMBER]=S_PLOT_NUMBER,
+        [PLOT_REASON_CONFLICT]=S_PLOT_CONFLICT, [PLOT_REASON_COMMENT]=S_PLOT_COMMENT,
+        [PLOT_REASON_START]=S_PLOT_START, [PLOT_REASON_ARC]=S_PLOT_ARC,
+        [PLOT_REASON_POINTS]=S_PLOT_POINTS, [PLOT_REASON_LENGTH]=S_PLOT_LENGTH,
+    };
+    if(plot->word[0])lv_label_set_text_fmt(program_problem_title,tr(NULL,reason[plot->reason]),plot->word);
+    else lv_label_set_text_static(program_problem_title,tr(NULL,reason[plot->reason]));
+    lv_label_set_text_static(program_problem_line,"");
+    lv_label_set_text_static(program_problem_hint,"");
+    if(plot->line && plot->line_offset<program_stamp.size &&
+       (plot->status==GCODE_PLOT_LIMIT || plot->status==GCODE_PLOT_INVALID ||
+        plot->status==GCODE_PLOT_UNSUPPORTED)) {
+        program_issue=(program_cursor){.offset=plot->line_offset,.line=plot->line};
+        lv_label_set_text(program_problem_line,plot->excerpt);
+        lv_label_set_text_fmt(program_problem_hint,tr(NULL,S_PLOT_HELP),plot->line);
+    } else if(program_source_line && plot->status==GCODE_PLOT_OK) {
+        /* Rebuild from the freshly checked file. Choose the final arc endpoint. */
+        for(unsigned i=1;i<program_plot_count;i++) {
+            const gcode_plot_point *source=&program_plot_points[i].source;
+            if(source->line==program_source_line)
+                program_selected=i;
+        }
+        if(program_selected)show_program_target();
+        else lv_label_set_text_fmt(program_graph_legend,tr(NULL,S_TEXT_NO_PATH),(unsigned long)program_source_line);
+    }
     lv_obj_invalidate(program_graph);
     switch(plot->status) {
     case GCODE_PLOT_OK:
@@ -788,16 +948,108 @@ static void show_program_plot(const gcode_plot *plot) {
     }
 }
 
+static void select_program_block(bool next) {
+    if(next) {
+        if(program_selected+1>=program_plot_count)return;
+        program_selected=program_block_end(program_selected+1);
+    } else {
+        if(!program_selected)return;
+        program_selected=program_block_start()-1;
+    }
+    show_program_target();
+}
+
+static void show_program_target(void) {
+    if(!program_selected) {
+        lv_label_set_text(program_graph_title,program_name);
+        lv_label_set_text_static(program_graph_legend,tr(NULL,S_PROGRAM_PLOT_LEGEND));
+    } else {
+        const gcode_plot_point *target=&program_plot_points[program_selected].source;
+        char x[20],z[20];
+        format_mm(target->x_um,x,sizeof x);
+        format_mm(target->z_um,z,sizeof z);
+        lv_label_set_text_fmt(program_graph_title,tr(NULL,S_PLOT_TARGET),(unsigned)target->motion,x,z);
+        const gcode_plot_point *origin=&program_plot_points[program_block_start()-1].source;
+        format_mm(origin->x_um,x,sizeof x);
+        format_mm(origin->z_um,z,sizeof z);
+        lv_label_set_text_fmt(program_graph_legend,tr(NULL,S_PLOT_ORIGIN),x,z);
+    }
+    lv_obj_invalidate(program_graph);
+}
+
+/* Keep both the job prefix and the revision/extension visible. The button
+ * index still refers to the complete name in program_items. */
+static void program_caption(lv_obj_t *caption,const program_item *item) {
+    char full[PROGRAM_NAME_SIZE+2];
+    snprintf(full,sizeof(full),"%s%s",item->directory?"/ ":"",item->name);
+    size_t length=strlen(full);
+    if(lv_text_get_width(full,length,&tv4_button_12,0)<=210) {
+        lv_label_set_text(caption,full);
+        return;
+    }
+    size_t left=length/2;
+    while(((unsigned char)full[left]&0xc0u)==0x80u)left--;
+    size_t right=left;
+    char compact[sizeof(full)+3];
+    for(unsigned step=0;left && right<length;step++) {
+        if(step%2==0) {
+            do {left--;} while(((unsigned char)full[left]&0xc0u)==0x80u);
+        } else {
+            do {right++;} while(((unsigned char)full[right]&0xc0u)==0x80u);
+        }
+        snprintf(compact,sizeof(compact),"%.*s...%s",(int)left,full,full+right);
+        if(lv_text_get_width(compact,strlen(compact),&tv4_button_12,0)<=210) {
+            lv_label_set_text(caption,compact);
+            return;
+        }
+    }
+    lv_label_set_text(caption,full);
+}
+
+static void mark_program_line(uint32_t line) {
+    program_source_line=line;
+    for(unsigned i=0;i<PROGRAM_ROWS;i++) {
+        bool selected=line && program_row_lines[i]==line;
+        lv_obj_set_style_text_color(program_numbers[i],lv_color_hex(selected?0xffc155:0xc1d6e8),0);
+        lv_obj_set_style_text_color(program_lines[i],lv_color_hex(selected?0xffc155:0xffffff),0);
+    }
+}
+
+static void pick_program_line(lv_event_t *event) {
+    if(program_busy || program_showing_plot || !program_name[0])return;
+    lv_indev_t *input=lv_event_get_indev(event);
+    if(!input || lv_indev_get_type(input)!=LV_INDEV_TYPE_POINTER)return;
+    lv_point_t point;
+    lv_area_t bounds;
+    lv_indev_get_point(input,&point);
+    lv_obj_get_coords(program_text_panel,&bounds);
+    int y=point.y-bounds.y1-PROGRAM_ROW_TOP;
+    if(y<0 || y>=PROGRAM_ROWS*PROGRAM_ROW_STEP || point.x<bounds.x1 || point.x>bounds.x2)return;
+    uint32_t line=program_row_lines[y/PROGRAM_ROW_STEP];
+    program_tapped_line=line==program_source_line?0:line;
+    program_intent=PROGRAM_ROW_PICK;
+}
+
 static void program_controls(void) {
+    if(!program_showing_plot) {
+        lv_obj_t *caption=lv_obj_get_child(program_show_plot,0);
+        if(program_source_line)
+            lv_label_set_text_fmt(caption,tr(NULL,S_TEXT_PICKED),(unsigned long)program_source_line);
+        else lv_label_set_text_static(caption,tr(NULL,S_PROGRAM_PLOT));
+    }
+    if(!program_count)lv_label_set_text_static(program_range,"");
+    lv_obj_set_state(program_find,LV_STATE_DISABLED,program_busy || !program_name[0] || !program_stamp.size);
+    lv_obj_set_state(program_filter_button,LV_STATE_DISABLED,program_busy || !program_available);
+    lv_obj_set_state(program_filter_button,LV_STATE_CHECKED,program_filter[0]!=0);
+    lv_label_set_text_static(lv_obj_get_child(program_refresh,0),
+                             tr(NULL,program_filter[0]?S_FILE_SEARCH_ALL:S_PROGRAM_SCAN));
     for(unsigned i=0;i<PROGRAM_LIST_CAPACITY;i++) {
         lv_obj_t *row=program_buttons[i];
         if(i>=program_count)lv_obj_add_flag(row,LV_OBJ_FLAG_HIDDEN);
         else {
             lv_obj_remove_flag(row,LV_OBJ_FLAG_HIDDEN);
             lv_obj_t *caption=lv_obj_get_child(row,0);
-            const program_item *item=&program_items[i];
-            if(item->directory)lv_label_set_text_fmt(caption,"/ %s",item->name);
-            else lv_label_set_text(caption,item->name);
+            program_caption(caption,&program_items[i]);
         }
         lv_obj_set_state(row,LV_STATE_CHECKED,i<program_count && !program_items[i].directory &&
                          strcmp(program_items[i].name,program_name)==0);
@@ -805,18 +1057,34 @@ static void program_controls(void) {
     }
     lv_obj_set_state(program_refresh,LV_STATE_DISABLED,program_busy);
     lv_obj_set_state(program_parent,LV_STATE_DISABLED,program_busy || !program_directory[0]);
-    lv_obj_set_state(program_show_plot,LV_STATE_DISABLED,program_busy || !program_name[0]);
-    const bool enabled[]={program_count && program_list_previous,program_count && program_list_next,
-                         program_first.offset!=0,program_history_count!=0,program_text_next};
+    lv_obj_set_state(program_show_plot,LV_STATE_DISABLED,program_busy || !program_name[0] || !program_stamp.size);
+    bool enabled[]={program_count && program_list_previous,program_count && program_list_next,
+                    program_first.offset!=0,program_history_count!=0,program_text_next};
+    const unsigned base=PROGRAM_TEXT_FIRST-PROGRAM_FILES_BACK;
+    const string_id text_keys[]={S_PROGRAM_TEXT_FIRST,S_PROGRAM_TEXT_BACK,S_PROGRAM_TEXT_NEXT};
+    const string_id graph_keys[]={S_PLOT_PREVIOUS,S_PLOT_SOURCE,S_PLOT_NEXT};
+    program_cursor source=plot_source_cursor();
+    if(program_showing_plot) {
+        enabled[base]=program_selected!=0;
+        enabled[base+1]=source.line!=0;
+        enabled[base+2]=program_selected+1<program_plot_count;
+    }
+    for(unsigned i=0;i<3;i++) {
+        lv_obj_t *caption=lv_obj_get_child(program_pagers[base+i],0);
+        if(program_showing_plot && i==1 && source.line)
+            lv_label_set_text_fmt(caption,tr(NULL,S_PLOT_LINE),
+                                  (unsigned)source.line);
+        else lv_label_set_text_static(caption,tr(NULL,program_showing_plot?graph_keys[i]:text_keys[i]));
+    }
     for(unsigned i=0;i<sizeof(enabled)/sizeof(*enabled);i++)
-        lv_obj_set_state(program_pagers[i],LV_STATE_DISABLED,program_busy || !enabled[i] ||
-                         (program_showing_plot && i>=PROGRAM_TEXT_FIRST-PROGRAM_FILES_BACK));
+        lv_obj_set_state(program_pagers[i],LV_STATE_DISABLED,program_busy || !enabled[i]);
 }
 
 static void program_availability(void) {
     bool available=program_storage_available();
     if(available==program_available) return;
     program_available=available;
+    lv_obj_set_state(program_filter_button,LV_STATE_DISABLED,program_busy || !available);
     if(available) {
         lv_obj_remove_flag(program_refresh,LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text_static(program_status_text,tr(NULL,S_PROGRAM_INSERT));
@@ -826,27 +1094,126 @@ static void program_availability(void) {
     }
 }
 
+/* The dialog covers the browser only, keeping the common STOP accessible.
+ * Requests and dialog destruction are deferred until after the LVGL event. */
+enum { LINE_ERASE=10,LINE_CLEAR,LINE_CANCEL,LINE_OPEN,LINE_MODE,BLOCK_MODE };
+static void line_key(lv_event_t *event) {
+    unsigned key=(unsigned)(uintptr_t)lv_event_get_user_data(event);
+    if(key==LINE_CANCEL || key==LINE_OPEN) {
+        if(key==LINE_OPEN && (!line_length || (!by_block && (!requested_line || requested_line>GCODE_PLOT_BYTES))))return;
+        program_intent=key==LINE_OPEN?PROGRAM_OPEN_LINE:PROGRAM_FIND;
+        return;
+    }
+    if(key==LINE_MODE || key==BLOCK_MODE) {
+        by_block=key==BLOCK_MODE;
+        for(unsigned i=0;i<2;i++)lv_obj_set_state(seek_modes[i],LV_STATE_CHECKED,i==(unsigned)by_block);
+    } else if(key==LINE_ERASE && line_length) {
+        requested_line/=10;
+        line_length--;
+    } else if(key==LINE_CLEAR) {
+        requested_line=0;
+        line_length=0;
+    } else if(key<10 && line_length<6) {
+        requested_line=requested_line*10+key;
+        line_length++;
+    }
+    if(line_length)lv_label_set_text_fmt(line_digits,"%0*lu",(int)line_length,requested_line);
+    else lv_label_set_text_static(line_digits,"");
+    bool too_big=!by_block && requested_line>GCODE_PLOT_BYTES;
+    lv_label_set_text_static(line_hint,tr(NULL,by_block?S_BLOCK_HINT:too_big?S_LINE_MAX:S_LINE_HINT));
+    lv_obj_set_style_text_color(line_digits,lv_color_hex(too_big?0xffbc68:0x51d2ff),0);
+    lv_obj_set_state(line_open,LV_STATE_DISABLED,!line_length || (!by_block && !requested_line) || too_big);
+}
+
+static lv_obj_t *line_button(string_id id,unsigned key,int x,int y,int width) {
+    lv_obj_t *item=button(line_panel,id,-1,x,y,width,61,key==LINE_OPEN);
+    lv_obj_add_flag(item,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_opa(item,LV_OPA_50,LV_STATE_DISABLED);
+    lv_obj_add_event_cb(item,line_key,LV_EVENT_CLICKED,(void *)(uintptr_t)key);
+    return item;
+}
+
+static void close_line_panel(void) {
+    if(!line_panel)return;
+    lv_obj_delete(line_panel);
+    line_panel=NULL;
+    if(view==VIEW_PROGRAM)lv_obj_remove_flag(program_panel,LV_OBJ_FLAG_HIDDEN);
+}
+
+static void open_line_panel(void) {
+    requested_line=0;line_length=0;by_block=false;
+    lv_obj_add_flag(program_panel,LV_OBJ_FLAG_HIDDEN);
+    line_panel=panel(lv_obj_get_parent(program_panel),89,56,705,347,0x111f29);
+    lv_obj_add_flag(line_panel,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_t *name=label(line_panel,program_name,22,10,300);
+    lv_label_set_long_mode(name,LV_LABEL_LONG_DOT);
+    muted(name);
+    for(unsigned i=0;i<2;i++) {
+        lv_obj_t *mode=button(line_panel,i?S_BY_BLOCK:S_BY_LINE,-1,22+145*(int)i,35,141,52,false);
+        lv_obj_add_flag(mode,LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(mode,line_key,LV_EVENT_CLICKED,(void *)(uintptr_t)(i?BLOCK_MODE:LINE_MODE));
+        lv_obj_set_style_bg_color(mode,lv_color_hex(0x008adf),LV_STATE_CHECKED);
+        lv_obj_set_style_bg_grad_color(mode,lv_color_hex(0x0052a4),LV_STATE_CHECKED);
+        seek_modes[i]=mode;
+    }
+    lv_obj_add_state(seek_modes[0],LV_STATE_CHECKED);
+    lv_obj_t *field=panel(line_panel,22,97,286,67,0x07131e);
+    line_digits=label(field,"",14,11,255);
+    lv_obj_set_style_text_align(line_digits,LV_TEXT_ALIGN_RIGHT,0);
+    lv_obj_set_style_text_font(line_digits,&tv4_digits_32,0);
+    lv_obj_set_style_text_color(line_digits,lv_color_hex(0x53d1ff),0);
+    line_hint=label(line_panel,tr(NULL,S_LINE_HINT),22,179,291);
+    lv_obj_set_style_text_font(line_hint,&tv4_ru_14,0);
+    muted(line_hint);
+    line_button(S_CANCEL,LINE_CANCEL,22,254,134);
+    line_open=line_button(S_LINE_OPEN,LINE_OPEN,167,254,141);
+    lv_obj_add_state(line_open,LV_STATE_DISABLED);
+    for(unsigned i=0;i<12;i++) {
+        unsigned key=i<9?i+1:i==9?LINE_CLEAR:i==10?0:LINE_ERASE;
+        string_id id=key==LINE_CLEAR?S_CLEAR:key==LINE_ERASE?S_BACKSPACE:S_EMPTY;
+        lv_obj_t *keycap=line_button(id,key,337+119*(int)(i%3),22+80*(int)(i/3),108);
+        if(key<10) {
+            lv_obj_t *digit=lv_obj_get_child(keycap,0);
+            lv_obj_set_style_text_font(digit,&tv4_ru_20,0);
+            lv_label_set_text_fmt(digit,"%u",key);
+        }
+    }
+}
+
+#include "program_search.inc"
+
 static void create_program_view(lv_obj_t *root) {
     program_panel=panel(root,89,56,705,347,0x14212b);
-    lv_obj_t *title=label(program_panel,tr(NULL,S_PROGRAM),14,10,157);
-    lv_obj_set_style_text_font(title,&tv4_ru_20,0);
-    program_parent=button(program_panel,S_PROGRAM_PARENT,-1,194,6,152,44,false);
+    program_filter_button=button(program_panel,S_FILE_SEARCH,-1,14,6,126,44,false);
+    lv_obj_add_flag(program_filter_button,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_opa(program_filter_button,LV_OPA_50,LV_STATE_DISABLED);
+    lv_obj_set_style_bg_color(program_filter_button,lv_color_hex(0x008adf),LV_STATE_CHECKED);
+    lv_obj_set_style_bg_grad_color(program_filter_button,lv_color_hex(0x0052a4),LV_STATE_CHECKED);
+    lv_obj_add_event_cb(program_filter_button,program_click,LV_EVENT_CLICKED,(void *)(uintptr_t)PROGRAM_SEARCH);
+    program_find=button(program_panel,S_LINE_SEEK,-1,150,6,128,44,false);
+    lv_obj_add_flag(program_find,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_opa(program_find,LV_OPA_50,LV_STATE_DISABLED);
+    lv_obj_add_event_cb(program_find,program_click,LV_EVENT_CLICKED,(void *)(uintptr_t)PROGRAM_FIND);
+    program_parent=button(program_panel,S_PROGRAM_PARENT,-1,288,6,119,44,false);
     lv_obj_add_flag(program_parent,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_opa(program_parent,LV_OPA_50,LV_STATE_DISABLED);
     lv_obj_add_event_cb(program_parent,program_click,LV_EVENT_CLICKED,(void *)(uintptr_t)PROGRAM_PARENT);
-    program_refresh=button(program_panel,S_PROGRAM_SCAN,-1,520,6,169,44,false);
+    program_refresh=button(program_panel,S_PROGRAM_SCAN,-1,546,6,143,44,false);
     lv_obj_add_flag(program_refresh,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(program_refresh,program_click,LV_EVENT_CLICKED,NULL);
-    program_show_plot=button(program_panel,S_PROGRAM_PLOT,-1,357,6,152,44,false);
+    program_show_plot=button(program_panel,S_PROGRAM_PLOT,-1,417,6,119,44,false);
     lv_obj_add_flag(program_show_plot,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_opa(program_show_plot,LV_OPA_50,LV_STATE_DISABLED);
     lv_obj_add_event_cb(program_show_plot,program_click,LV_EVENT_CLICKED,(void *)(uintptr_t)PROGRAM_TOGGLE_PLOT);
-    program_status_text=label(program_panel,tr(NULL,S_PROGRAM_OFF),14,52,666);
+    program_status_text=label(program_panel,tr(NULL,S_PROGRAM_OFF),14,50,666);
     lv_obj_set_style_text_font(program_status_text,&tv4_ru_14,0);
     lv_obj_t *list=panel(program_panel,14,69,242,221,0x1a2935);
     program_location=label(list,tr(NULL,S_PROGRAM_CARD_ROOT),9,5,224);
     lv_label_set_long_mode(program_location,LV_LABEL_LONG_DOT);
     muted(program_location);
+    program_range=label(list,"",121,5,111);
+    lv_obj_set_style_text_align(program_range,LV_TEXT_ALIGN_RIGHT,0);
+    lv_obj_set_style_text_color(program_range,lv_color_hex(0x73e1ff),0);
     for(unsigned i=0;i<PROGRAM_LIST_CAPACITY;i++) {
         lv_obj_t *row=button(list,S_EMPTY,-1,7,27+47*(int)i,228,44,false);
         lv_obj_add_flag(row,LV_OBJ_FLAG_CLICKABLE);
@@ -862,10 +1229,15 @@ static void create_program_view(lv_obj_t *root) {
 
     lv_obj_t *text=panel(program_panel,266,69,423,221,0x121f28);
     program_text_panel=text;
-    program_title=label(text,tr(NULL,S_PROGRAM_PREVIEW),12,9,398);
+    lv_obj_add_flag(text,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(text,pick_program_line,LV_EVENT_CLICKED,NULL);
+    program_title=label(text,tr(NULL,S_PROGRAM_PREVIEW),12,9,260);
     lv_label_set_long_mode(program_title,LV_LABEL_LONG_DOT);
+    program_progress=label(text,"",274,9,135);
+    lv_obj_set_style_text_align(program_progress,LV_TEXT_ALIGN_RIGHT,0);
+    lv_obj_set_style_text_color(program_progress,lv_color_hex(0x73e1ff),0);
     for(unsigned i=0;i<PROGRAM_ROWS;i++) {
-        int y=31+18*(int)i;
+        int y=PROGRAM_ROW_TOP+PROGRAM_ROW_STEP*(int)i;
         program_numbers[i]=label(text,"",9,y,70);
         lv_obj_set_style_text_align(program_numbers[i],LV_TEXT_ALIGN_RIGHT,0);
         muted(program_numbers[i]);
@@ -877,9 +1249,20 @@ static void create_program_view(lv_obj_t *root) {
     lv_label_set_long_mode(program_graph_title,LV_LABEL_LONG_DOT);
     program_graph=panel(program_graph_panel,12,29,PLOT_WIDTH,PLOT_HEIGHT,0x07131e);
     lv_obj_add_event_cb(program_graph,draw_program_plot,LV_EVENT_DRAW_MAIN_END,NULL);
+    lv_obj_add_flag(program_graph,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(program_graph,pick_program_move,LV_EVENT_CLICKED,NULL);
     muted(label(program_graph,"X",8,6,18));
     muted(label(program_graph,"Z",375,134,18));
-    muted(label(program_graph_panel,tr(NULL,S_PROGRAM_PLOT_LEGEND),12,196,400));
+    program_graph_legend=label(program_graph_panel,tr(NULL,S_PROGRAM_PLOT_LEGEND),12,196,400);
+    muted(program_graph_legend);
+    program_problem_panel=panel(program_graph_panel,12,29,PLOT_WIDTH,185,0x07131e);
+    program_problem_title=label(program_problem_panel,tr(NULL,S_PLOT_NO_GRAPH),16,11,365);
+    lv_obj_set_style_text_font(program_problem_title,&tv4_ru_20,0);
+    program_problem_line=label(program_problem_panel,"",16,76,365);
+    lv_label_set_long_mode(program_problem_line,LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_color(program_problem_line,lv_color_hex(0xffc155),0);
+    program_problem_hint=label(program_problem_panel,"",16,121,365);
+    muted(program_problem_hint);
     program_plot_visibility(false);
 
     const string_id pager_labels[]={S_PROGRAM_FILES_BACK,S_PROGRAM_FILES_NEXT,S_PROGRAM_TEXT_FIRST,
@@ -897,28 +1280,42 @@ static void create_program_view(lv_obj_t *root) {
 }
 
 static void clear_program_preview(void) {
+    program_source_line=0;
+    program_issue=(program_cursor){0};
     program_name[0]='\0';
     program_first=(program_cursor){0};
     program_history_count=0;
     program_text_next=false;
     program_plot_visibility(false);
     lv_label_set_text_static(program_title,tr(NULL,S_PROGRAM_PREVIEW));
+    lv_label_set_text_static(program_progress,"");
     for(unsigned i=0;i<PROGRAM_ROWS;i++) {
         lv_label_set_text_static(program_numbers[i],"");
         lv_label_set_text_static(program_lines[i],"");
     }
 }
 
+static void show_program_details(void) {
+    if(!program_stamp.size) {
+        lv_label_set_text_static(program_status_text,tr(NULL,S_ZERO_BYTES));
+        return;
+    }
+    lv_label_set_text_fmt(program_status_text,tr(NULL,S_PROGRAM_BYTES),
+                          (unsigned long)program_stamp.size,(unsigned long)program_first.line);
+}
+
 static void program_show_page(const program_result *result) {
     program_plot_visibility(false);
-    if(pending_program_action==PROGRAM_TEXT_NEXT) {
+    bool at_source=pending_program_action==PROGRAM_SOURCE || pending_program_action==PROGRAM_OPEN_LINE;
+    if(pending_program_action==PROGRAM_TEXT_NEXT ||
+       (at_source && program_first.offset!=result->preview.first.offset)) {
         if(program_history_count==PROGRAM_HISTORY) {
             memmove(program_history,program_history+1,(PROGRAM_HISTORY-1)*sizeof(*program_history));
             program_history_count--;
         }
         program_history[program_history_count++]=program_first;
     } else if(pending_program_action==PROGRAM_TEXT_BACK) program_history_count--;
-    else program_history_count=0;
+    else if(!at_source) program_history_count=0;
 
     memcpy(program_name,result->preview.name,sizeof(program_name));
     program_stamp=result->preview.stamp;
@@ -926,15 +1323,28 @@ static void program_show_page(const program_result *result) {
     program_next=result->preview.next;
     program_text_next=result->preview.more;
     lv_label_set_text(program_title,program_name);
+    /* End of the displayed page, not the file position after read-ahead. */
+    if(!program_stamp.size)lv_label_set_text_static(program_progress,tr(NULL,S_PAGE_EMPTY));
+    else if(!program_text_next)lv_label_set_text_static(program_progress,tr(NULL,S_PAGE_END));
+    else {
+        unsigned percent=(unsigned)((uint64_t)program_next.offset*100u/program_stamp.size);
+        lv_label_set_text_fmt(program_progress,tr(NULL,S_PAGE_PROGRESS),percent);
+    }
     for(unsigned i=0;i<PROGRAM_ROWS;i++) {
+        program_row_lines[i]=i<result->preview.count?result->preview.line[i]:0;
         if(i<result->preview.count) {
-            lv_label_set_text_fmt(program_numbers[i],"%lu",(unsigned long)result->preview.line[i]);
+            if(i && result->preview.line[i]==result->preview.line[i-1])
+                lv_label_set_text_static(program_numbers[i],tr(NULL,S_ROW_WRAP));
+            else if(!i && program_first.continuation)
+                lv_label_set_text_fmt(program_numbers[i],tr(NULL,S_PAGE_WRAP),(unsigned long)program_first.line);
+            else lv_label_set_text_fmt(program_numbers[i],"%lu",(unsigned long)result->preview.line[i]);
             lv_label_set_text(program_lines[i],result->preview.rows[i]);
         } else {
             lv_label_set_text_static(program_numbers[i],"");
             lv_label_set_text_static(program_lines[i],"");
         }
     }
+    mark_program_line(at_source?program_first.line:0);
 }
 
 static bool program_page_request(unsigned action, program_request *request) {
@@ -944,7 +1354,10 @@ static bool program_page_request(unsigned action, program_request *request) {
         char *separator=strrchr(request->directory,'/');
         if(separator)*separator='\0';
         else request->directory[0]='\0';
+    } else if(action==PROGRAM_MATCH) {
+        memcpy(request->filter,search_draft,sizeof(request->filter));
     } else if(action==PROGRAM_FILES_BACK || action==PROGRAM_FILES_NEXT) {
+        memcpy(request->filter,program_filter,sizeof(request->filter));
         bool before=action==PROGRAM_FILES_BACK;
         if(!program_count || !(before?program_list_previous:program_list_next))return false;
         request->before=before;
@@ -954,6 +1367,19 @@ static bool program_page_request(unsigned action, program_request *request) {
     } else if(action==PROGRAM_TOGGLE_PLOT) {
         if(!program_name[0])return false;
         request->kind=PROGRAM_PLOT;
+        memcpy(request->name,program_name,sizeof(request->name));
+        request->stamp=program_stamp;
+    } else if(action==PROGRAM_OPEN_LINE) {
+        if(!program_name[0] || !line_length || (!by_block && !requested_line))return false;
+        request->kind=by_block?PROGRAM_FIND_BLOCK:PROGRAM_FIND_LINE;
+        memcpy(request->name,program_name,sizeof(request->name));
+        request->stamp=program_stamp;
+        request->cursor.line=(uint32_t)requested_line;
+    } else if(action==PROGRAM_SOURCE) {
+        if(!program_showing_plot || !program_name[0])return false;
+        request->cursor=plot_source_cursor();
+        if(!request->cursor.line)return false;
+        request->kind=PROGRAM_PREVIEW;
         memcpy(request->name,program_name,sizeof(request->name));
         request->stamp=program_stamp;
     } else if(action>=PROGRAM_TEXT_FIRST) {
@@ -990,7 +1416,11 @@ static void update_program_view(void) {
     static program_result result;
     if(program_busy && program_storage_poll(&result)) {
         program_busy=false;
-        if(result.status!=PROGRAM_OK) {
+        if(result.status==PROGRAM_LINE_MISSING)
+            lv_label_set_text_fmt(program_status_text,tr(NULL,result.kind==PROGRAM_FIND_BLOCK?S_BLOCK_MISSING:S_LINE_MISSING),requested_line);
+        else if(result.status==PROGRAM_SEARCH_LIMIT)
+            lv_label_set_text_static(program_status_text,tr(NULL,S_LINE_TOO_FAR));
+        else if(result.status!=PROGRAM_OK) {
             static const string_id message[]={
                 [PROGRAM_UNAVAILABLE]=S_PROGRAM_OFF,[PROGRAM_CARD_ERROR]=S_PROGRAM_CARD_ERROR,
                 [PROGRAM_READ_ERROR]=S_PROGRAM_READ_ERROR,[PROGRAM_FILE_CHANGED]=S_PROGRAM_CHANGED,
@@ -1000,38 +1430,101 @@ static void update_program_view(void) {
             if(result.status!=PROGRAM_NOT_TEXT)program_count=0;
             lv_label_set_text_static(program_status_text,tr(NULL,message[result.status]));
         } else if(result.kind==PROGRAM_LIST) {
-            if(!pending_program_action || strcmp(program_directory,pending_program_directory)!=0) {
+            if(!pending_program_action || pending_program_action==PROGRAM_MATCH ||
+               strcmp(program_directory,pending_program_directory)!=0) {
                 clear_program_preview();
                 memcpy(program_directory,pending_program_directory,sizeof(program_directory));
-                if(program_directory[0])lv_label_set_text_fmt(program_location,"/%s",program_directory);
+                memcpy(program_filter,pending_filter,sizeof(program_filter));
+                if(program_filter[0])lv_label_set_text_fmt(program_location,tr(NULL,S_FILE_QUERY),program_filter);
+                else if(program_directory[0])lv_label_set_text_fmt(program_location,"/%s",program_directory);
                 else lv_label_set_text_static(program_location,tr(NULL,S_PROGRAM_CARD_ROOT));
             }
             program_count=result.list.count;
+            unsigned total=result.list.folders+result.list.programs;
+            bool multi=program_count && total>PROGRAM_LIST_CAPACITY;
+            lv_obj_set_width(program_location,multi?110:224);
+            if(multi && program_count==1)
+                lv_label_set_text_fmt(program_range,tr(NULL,result.list.truncated?S_RANGE_ONE_LIMIT:S_RANGE_ONE),
+                                      result.list.skipped+1,total);
+            else if(multi)
+                lv_label_set_text_fmt(program_range,tr(NULL,result.list.truncated?S_RANGE_LIMIT:S_RANGE),
+                                      result.list.skipped+1,result.list.skipped+program_count,total);
+            else lv_label_set_text_static(program_range,"");
             program_list_previous=result.list.previous;
             program_list_next=result.list.next;
             memcpy(program_items,result.list.items,sizeof(program_items));
             string_id status=result.list.truncated?S_PROGRAM_LIMIT:program_count?S_PROGRAM_FILES:S_PROGRAM_NONE;
-            lv_label_set_text_static(program_status_text,tr(NULL,status));
+            if(program_filter[0] && !program_count && !result.list.truncated)
+                lv_label_set_text_static(program_status_text,tr(NULL,S_FILE_SEARCH_EMPTY));
+            else if(result.list.card_bytes) {
+                /* Decimal gigabytes, rounded to tenths, matching the card packaging. */
+                unsigned long tenths=(unsigned long)((result.list.card_bytes+50000000u)/100000000u);
+                if(result.list.truncated || !program_count)
+                    lv_label_set_text_fmt(program_status_text,tr(NULL,result.list.truncated?
+                        S_PROGRAM_CARD_LIMIT:S_PROGRAM_CARD_EMPTY),tenths/10,tenths%10);
+                else lv_label_set_text_fmt(program_status_text,tr(NULL,S_PROGRAM_CARD_STATS),
+                    tenths/10,tenths%10,result.list.folders,result.list.programs);
+            } else lv_label_set_text_static(program_status_text,tr(NULL,status));
         } else if(result.kind==PROGRAM_PLOT) {
             show_program_plot(&result.plot);
         } else {
-            lv_label_set_text_static(program_status_text,tr(NULL,S_PROGRAM_PREVIEW));
             program_show_page(&result);
+            show_program_details();
         }
         program_controls();
     }
     if(program_intent<0)return;
     unsigned action=(unsigned)program_intent;
     program_intent=-1;
+    if(search_panel) {
+        close_search();
+        if(action!=PROGRAM_MATCH || view!=VIEW_PROGRAM)return;
+    } else if(action==PROGRAM_SEARCH) {
+        if(!line_panel && !program_busy && program_available && view==VIEW_PROGRAM)open_search();
+        return;
+    }
+    if(action==PROGRAM_ROW_PICK) {
+        if(!program_busy && view==VIEW_PROGRAM && program_name[0] && !program_showing_plot) {
+            mark_program_line(program_tapped_line);
+            program_controls();
+        }
+        return;
+    }
+    if(action==PROGRAM_PICK) {
+        if(program_showing_plot && !program_busy && program_pick<program_plot_count) {
+            program_selected=program_pick;
+            show_program_target();
+            program_controls();
+        }
+        return;
+    }
+    if(action==PROGRAM_FIND) {
+        if(line_panel)close_line_panel();
+        else if(!program_busy && program_name[0] && view==VIEW_PROGRAM)open_line_panel();
+        return;
+    }
+    if(line_panel) {
+        close_line_panel();
+        if(action!=PROGRAM_OPEN_LINE || view!=VIEW_PROGRAM)return;
+    }
+    if(program_showing_plot && !program_busy) {
+        if(action==PROGRAM_TEXT_FIRST || action==PROGRAM_TEXT_NEXT) {
+            select_program_block(action==PROGRAM_TEXT_NEXT);
+            program_controls();
+            return;
+        }
+        if(action==PROGRAM_TEXT_BACK)action=PROGRAM_SOURCE;
+    }
     if(action==PROGRAM_TOGGLE_PLOT && program_showing_plot) {
         program_plot_visibility(false);
-        lv_label_set_text_static(program_status_text,tr(NULL,S_PROGRAM_PREVIEW));
+        show_program_details();
         program_controls();
         return;
     }
     program_request request={.kind=PROGRAM_LIST};
     if(!program_available || !program_page_request(action,&request))return;
     pending_program_action=action;
+    memcpy(pending_filter,request.filter,sizeof(pending_filter));
     memcpy(pending_program_directory,request.directory,sizeof(pending_program_directory));
     program_busy=program_storage_request(&request);
     lv_label_set_text_static(program_status_text,tr(NULL,program_busy?S_PROGRAM_BUSY:S_PROGRAM_READ_ERROR));
@@ -1055,11 +1548,23 @@ static void apply_view(void) {
     if(view==VIEW_PROGRAM) {
         if(!program_panel)create_program_view(lv_screen_active());
         program_availability();
-        lv_obj_remove_flag(program_panel,LV_OBJ_FLAG_HIDDEN);
-    } else if(program_panel)lv_obj_add_flag(program_panel,LV_OBJ_FLAG_HIDDEN);
+        if(!line_panel && !search_panel)lv_obj_remove_flag(program_panel,LV_OBJ_FLAG_HIDDEN);
+    } else if(program_panel) {
+        close_search();
+        close_line_panel();
+        lv_obj_add_flag(program_panel,LV_OBJ_FLAG_HIDDEN);
+    }
     lv_obj_add_flag(wifi_panel,LV_OBJ_FLAG_HIDDEN);
     if(view==VIEW_WIFI) { lv_obj_remove_flag(wifi_panel,LV_OBJ_FLAG_HIDDEN);wifi_view_show(); }
     else wifi_view_hide();
+#if CONFIG_TV4_CL57_BENCH
+    if(view!=VIEW_CL57 && drive_panel) {
+        tv4_cl57_request(CL57_STOP,0);
+        lv_obj_delete(drive_panel);
+        drive_panel=NULL;
+    }
+    if(view==VIEW_CL57 && !drive_panel)create_drive(lv_screen_active());
+#endif
     if(view!=VIEW_SETTINGS && settings_panel) { lv_obj_delete(settings_panel);settings_panel=NULL; }
     if(view!=VIEW_FIRMWARE)firmware_view_destroy(&firmware_view);
     if(view==VIEW_SETTINGS && !settings_panel)create_settings(lv_screen_active());
@@ -1391,7 +1896,9 @@ void dashboard_create(dashboard_source source) {
     parts_index=parts_page=parts_diameter=0;parts_length=parts_morse_length=1;
     parts_dirty=parts_end_view=false;
     settings_panel=NULL;firmware_view=(firmware_view_t){0};firmware_info_reset(&firmware_info);
-    program_panel=NULL;program_intent=-1;program_busy=program_available=false;program_count=0;
+    search_panel=NULL;program_filter[0]='\0';
+    line_panel=NULL;program_panel=NULL;program_intent=-1;program_busy=program_available=false;program_count=0;
+    program_source_line=0;
     program_directory[0]=program_name[0]='\0';program_first=(program_cursor){0};program_history_count=0;program_text_next=false;
     program_list_previous=program_list_next=false;
     zero_requested=zero_close=false;zero_dialog=NULL;
@@ -1536,6 +2043,10 @@ void dashboard_update(void) {
         lv_obj_set_state(diag_toggles[1],LV_STATE_CHECKED,diag_page==DIAG_CAN);
     }
     apply_view();
+#if CONFIG_TV4_CL57_BENCH
+    if(drive_panel)refresh_drive();
+#endif
+
     if(threads_panel && threads_dirty)refresh_threads();
     if(parts_panel && parts_dirty)refresh_parts();
     if(program_panel)update_program_view();
@@ -1596,6 +2107,9 @@ void dashboard_update(void) {
     case FAULT:id=S_FAULT;break;
     default:break;
     }
+#if CONFIG_TV4_CL57_BENCH
+    if(view==VIEW_CL57 && dashboard_drive_healthy())id=S_CL57_TITLE;
+#endif
     lv_label_set_text(status,tr(0,id));
     lv_label_set_text(coordinate_frame,tr(NULL,model.work_frame?S_WORK_FRAME:S_MACHINE_FRAME));
     lv_label_set_text(lv_obj_get_child(frame_control,0),tr(NULL,model.work_frame?S_WORK_TAG:S_MACHINE_TAG));

@@ -18,10 +18,20 @@ int main(void) {
                                "G91 G0 X.8 Z1.04\nM5 M30\nG2 X99\n%\n");
     assert(plot.status == GCODE_PLOT_OK && plot.count == 4);
     assert(plot.points[0].x_um == 10000 && plot.points[0].z_um == 2000);
-    assert(!plot.points[1].rapid && plot.points[1].z_um == -12500 && plot.points[1].x_um == 10000);
-    assert(!plot.points[2].rapid && plot.points[2].x_um == 8000 && plot.points[2].z_um == -12500);
-    assert(plot.points[3].rapid && plot.points[3].x_um == 8800 && plot.points[3].z_um == -11460);
+    assert(plot.points[1].motion != 0 && plot.points[1].z_um == -12500 && plot.points[1].x_um == 10000);
+    assert(plot.points[2].motion != 0 && plot.points[2].x_um == 8000 && plot.points[2].z_um == -12500);
+    assert(plot.points[3].motion == 0 && plot.points[3].x_um == 8800 && plot.points[3].z_um == -11460);
 
+    assert(plot.points[1].line == 3 && plot.points[1].motion == 1);
+    assert(plot.points[1].offset == strlen("%\r\nN10 G18 G21 G90 G0 X10 Z2\r\n"));
+    assert(plot.points[2].line == 4 && plot.points[2].motion == 1);
+    assert(plot.points[3].line == 5 && plot.points[3].motion == 0);
+    plot = read_text("\xef\xbb\xbf" "G0 X30 Z2\r\n(Фаска)\nG1 X20 Z-7 ; Ёж");
+    assert(plot.status==GCODE_PLOT_OK && plot.count==2);
+    assert(plot.points[0].offset==0 && plot.points[1].line==3);
+    assert(plot.points[1].offset==strlen("\xef\xbb\xbf" "G0 X30 Z2\r\n(Фаска)\n"));
+    plot = read_text("G0 X30 Z2\n\xef\xbb\xbf" "G1 Z-5");
+    assert(plot.status==GCODE_PLOT_UNSUPPORTED && plot.line==2 && !plot.count);
     plot = read_text("G0 X1 G20\nZ.5\nG21 G1 X25.3994 F1\nG91 Z.001\n");
     assert(plot.status == GCODE_PLOT_OK && plot.count == 3);
     assert(plot.points[0].x_um == 25400 && plot.points[0].z_um == 12700);
@@ -65,11 +75,19 @@ int main(void) {
 
     plot = read_text("G18 G90 G0 X0 Z10\nG3 X10 Z0 K-10 F0.15\n");
     assert(plot.status == GCODE_PLOT_OK && plot.count == 7);
+    for (unsigned i=1;i<plot.count;i++) {
+        assert(plot.points[i].line==2 && plot.points[i].motion==3);
+        assert(plot.points[i].offset==strlen("G18 G90 G0 X0 Z10\n"));
+    }
     assert(plot.points[3].x_um == 7071 && plot.points[3].z_um == 7071);
-    assert(plot.points[6].x_um == 10000 && plot.points[6].z_um == 0 && !plot.points[6].rapid);
+    assert(plot.points[6].x_um == 10000 && plot.points[6].z_um == 0 && plot.points[6].motion != 0);
 
     plot = read_text("G18 G7 G0 X20 Z10\nG3 X0 Z0 I-10\n");
     assert(plot.status == GCODE_PLOT_OK && plot.count == 7);
+    for (unsigned i=1;i<plot.count;i++) {
+        assert(plot.points[i].line==2 && plot.points[i].motion==3);
+        assert(plot.points[i].offset==strlen("G18 G7 G0 X20 Z10\n"));
+    }
     assert(plot.points[3].x_um == 7071 && plot.points[3].z_um == 2929);
     assert(plot.points[6].x_um == 0 && plot.points[6].z_um == 0);
     plot = read_text("G18 G7 G0 X40 Z0\nG90.1 G3 X20 Z-10 I10 K0\n");
@@ -105,6 +123,35 @@ int main(void) {
     plot = read_text("G2 X1 Z2 R3\n");
     assert(plot.status == GCODE_PLOT_UNSUPPORTED && plot.line == 1 && plot.count == 0);
 
+    plot=read_text("G0 X2 Z0\r\n; comment\r\n\r\nG81 X2 Z-4 R2");
+    assert(plot.status==GCODE_PLOT_UNSUPPORTED && plot.line==4 && plot.count==0);
+    assert(plot.line_offset==strlen("G0 X2 Z0\r\n; comment\r\n\r\n"));
+    assert(!strcmp(plot.excerpt,"G81 X2 Z-4 R2"));
+    assert(plot.reason==PLOT_REASON_CODE && !strcmp(plot.word,"G81"));
+    plot=read_text("N20 (G81) g76X4");
+    assert(plot.reason==PLOT_REASON_CODE && !strcmp(plot.word,"g76") && !plot.count);
+    plot=read_text("G 81 X4");
+    assert(plot.reason==PLOT_REASON_CODE && !strcmp(plot.word,"G81"));
+    plot=read_text("M1000000.000000");
+    assert(plot.reason==PLOT_REASON_CODE && !strcmp(plot.word,"M1000000.000000"));
+    plot=read_text("G0 X4 X8 Z0");
+    assert(plot.reason==PLOT_REASON_DUPLICATE && !strcmp(plot.word,"X8"));
+    plot=read_text("G0 X8 Z0 G1");
+    assert(plot.reason==PLOT_REASON_CONFLICT && !strcmp(plot.word,"G1"));
+    plot=read_text("G91 G1 X1");
+    assert(plot.reason==PLOT_REASON_START && !plot.word[0]);
+    plot=read_text("G1 Z-");
+    assert(plot.reason==PLOT_REASON_NUMBER && !strcmp(plot.word,"Z-"));
+    plot=read_text("(broken");
+    assert(plot.reason==PLOT_REASON_COMMENT);
+    plot=read_text("G0 X0 Z0\nG2 X40 Z0 R1");
+    assert(plot.reason==PLOT_REASON_ARC && !plot.count);
+    plot=read_text("G0 X4 Z0\nG1 Z1");
+    assert(plot.reason==PLOT_REASON_NONE && !plot.word[0]);
+    plot=read_text("G0 X2 Z0\rG1 X4\rG3 X42 Z-1 I0 K0");
+    assert(plot.status==GCODE_PLOT_INVALID && plot.line==3 && plot.line_offset==strlen("G0 X2 Z0\rG1 X4\r"));
+    plot=read_text("G1 Z-");
+    assert(plot.status==GCODE_PLOT_INVALID && plot.line==1 && plot.line_offset==0);
     FILE *file = tmpfile();
     assert(file);
     fputs("G0 X0 Z0\nG91 G1\n", file);
@@ -112,7 +159,20 @@ int main(void) {
     rewind(file);
     gcode_plot_read(file, &plot);
     assert(plot.status == GCODE_PLOT_LIMIT && plot.line == GCODE_PLOT_POINTS+2 && plot.count == 0);
+    assert(plot.reason==PLOT_REASON_POINTS);
     assert(fclose(file) == 0);
+
+    file = tmpfile();
+    assert(file);
+    const char edge[]="G0 X0 Z0\nG1 Z1";
+    for (unsigned i=0;i<GCODE_PLOT_BYTES-(sizeof(edge)-1);++i)fputc('\n',file);
+    fputs(edge,file);
+    rewind(file);
+    gcode_plot_read(file,&plot);
+    assert(plot.status==GCODE_PLOT_OK && plot.count==2);
+    assert(plot.points[1].offset==GCODE_PLOT_BYTES-strlen("G1 Z1"));
+    assert(plot.points[1].line==GCODE_PLOT_BYTES-(sizeof(edge)-1)+2);
+    assert(fclose(file)==0);
 
     file = tmpfile();
     assert(file);

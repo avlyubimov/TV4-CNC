@@ -4,7 +4,18 @@
 #include "bench_build_identity.h"
 #ifdef TV4_BENCH_CAN_HEARTBEAT
 #include "can_heartbeat.h"
+#ifdef TV4_CL57_BENCH
+#include "cl57_board.h"
+#if defined(CONFIG_TV4_CL57_90RPM) && CONFIG_TV4_CL57_90RPM
+#define TV4_BENCH_PROFILE "stm32f407vg-hsi-cl57-bench-v3"
+#elif defined(CONFIG_TV4_CL57_60RPM) && CONFIG_TV4_CL57_60RPM
+#define TV4_BENCH_PROFILE "stm32f407vg-hsi-cl57-bench-v2"
+#else
+#define TV4_BENCH_PROFILE "stm32f407vg-hsi-cl57-bench-v1"
+#endif
+#else
 #define TV4_BENCH_PROFILE "stm32f407vg-hsi-can-heartbeat-v1"
+#endif
 #else
 #define TV4_BENCH_PROFILE "stm32f407vg-hsi-no-motion-v1"
 #endif
@@ -55,6 +66,9 @@ static void core_prepare(void)
 static _Noreturn void fail(tv4_bench_error error,const tv4_bench_fault *fault)
 {
     __asm volatile("cpsid i":::"memory");
+#ifdef TV4_CL57_BENCH
+    cl57_inhibit();
+#endif
     tv4_bench_diag.state=TV4_BENCH_FAULT;tv4_bench_diag.error=(uint32_t)error;
     tv4_bench_diag.motion_outputs=0;
     tv4_bench_record_save(&tv4_bench_history,tv4_bench_diag.boot_count,(uint32_t)error,fault);
@@ -64,6 +78,9 @@ void SysTick_Handler(void)
 {++tv4_bench_diag.ticks_ms;}
 _Noreturn void tv4_bench_fault_capture(uint32_t sp,uint32_t exc_return,uint32_t exception)
 {
+#ifdef TV4_CL57_BENCH
+    cl57_inhibit();
+#endif
     if(fault_latched!=0)tv4_bench_halt();
     fault_latched=1;
     tv4_bench_fault f={.exception=exception,.exc_return=exc_return,.stack_pointer=sp,
@@ -80,6 +97,9 @@ _Noreturn void tv4_bench_fault_capture(uint32_t sp,uint32_t exc_return,uint32_t 
 }
 _Noreturn void tv4_bench_entry(void)
 {
+#ifdef TV4_CL57_BENCH
+    cl57_pins_idle();
+#endif
     /* Normal SRAM only. CCM is initialized after its clock is enabled. */
     size_t data=((uintptr_t)&__data_end__-(uintptr_t)&__data_start__)/4u;
     size_t bss=((uintptr_t)&__bss_end__-(uintptr_t)&__bss_start__)/4u;
@@ -95,11 +115,17 @@ _Noreturn void tv4_bench_entry(void)
     tv4_bench_diag.state=TV4_BENCH_RUNNING;tv4_bench_tick_start();barrier();__asm volatile("cpsie i":::"memory");
 #ifdef TV4_BENCH_CAN_HEARTBEAT
     bool can_ready=tv4_f407_can_start();
+#ifdef TV4_CL57_BENCH
+    if(can_ready)cl57_board_init(tv4_bench_diag.boot_count);
+#endif
 #endif
     uint32_t last=0;
     for(;;) {
         uint32_t request=tv4_bench_diag.request;
         if(request==TV4_BENCH_TEST_WATCHDOG) {
+#ifdef TV4_CL57_BENCH
+            cl57_inhibit();
+#endif
             tv4_bench_diag.request=0;tv4_bench_diag.state=TV4_BENCH_WATCHDOG_TEST;
             tv4_bench_record_save(&tv4_bench_history,tv4_bench_diag.boot_count,TV4_BENCH_TEST_WATCHDOG,NULL);
         }else if(request==TV4_BENCH_TEST_FAULT){tv4_bench_diag.request=0;__asm volatile("udf #0");}
@@ -112,6 +138,11 @@ _Noreturn void tv4_bench_entry(void)
 #ifdef TV4_BENCH_CAN_HEARTBEAT
         if(can_ready && tv4_bench_diag.state==TV4_BENCH_RUNNING)
             tv4_f407_can_poll(now);
+#ifdef TV4_CL57_BENCH
+        if(can_ready && tv4_bench_diag.state==TV4_BENCH_RUNNING)
+            cl57_board_poll(now);
+        else cl57_inhibit();
+#endif
 #endif
         __asm volatile("wfi");
     }

@@ -1,5 +1,7 @@
 # STM32 Motion — foundation без активации оборудования
 
+Отдельный профиль с физическим выходом STEP описан в [порядке проверки CL57](../../docs/CL57_BENCH.md). Профиль включается явно только на автономном стенде.
+
 Плата DevEBox STM32F4VX_M Ver. 2.0 получена. Владелец уточнил суффикс **VGT6**
 (STM32F407VGT6). Теперь владелец подтвердил SWD/ST-Link V2, Cortex-M4r0p1,
 raw device ID0x101f6413, Flash1024KiB,3,252V, backup1048576bytes/vector structure
